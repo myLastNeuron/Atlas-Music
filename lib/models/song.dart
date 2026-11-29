@@ -25,7 +25,8 @@ class Song {
       title: json['title'] ?? 'Unknown',
       artist: json['artist'] ?? 'Unknown',
       thumbnailUrl: json['thumbnail'] ?? '',
-      duration: Duration(seconds: json['duration'] ?? 0),
+      // A JSON decimal (200.0) is a valid duration; Duration needs an int.
+      duration: Duration(seconds: (json['duration'] as num?)?.toInt() ?? 0),
       videoId: json['videoId'] ?? json['id'],
       channel: json['channel'] ?? '',
     );
@@ -56,7 +57,8 @@ class Song {
       title: json['title'] ?? 'Unknown',
       artist: json['artist'] ?? 'Unknown',
       thumbnailUrl: json['thumbnailUrl'] ?? '',
-      duration: Duration(seconds: json['duration'] ?? 0),
+      // A backup written with 200.0 instead of 200 must not drop the song.
+      duration: Duration(seconds: (json['duration'] as num?)?.toInt() ?? 0),
       videoId: json['videoId'],
       channel: json['channel'] ?? '',
     );

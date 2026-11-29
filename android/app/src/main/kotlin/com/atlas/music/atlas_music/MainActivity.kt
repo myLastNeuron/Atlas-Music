@@ -480,7 +480,7 @@ class MainActivity : AudioServiceActivity() {
                     contentResolver.openOutputStream(uri)?.use {
                         it.write(content.toByteArray(Charsets.UTF_8))
                     } ?: throw IllegalStateException("no output stream")
-                    contentResolver.update(
+                    val published = contentResolver.update(
                         uri,
                         ContentValues().apply {
                             put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -488,6 +488,11 @@ class MainActivity : AudioServiceActivity() {
                         null,
                         null
                     )
+                    // A row left pending is invisible in Downloads: report a
+                    // failed write instead of claiming a file nobody can find.
+                    if (published <= 0) {
+                        throw IllegalStateException("row stayed pending")
+                    }
                 } catch (_: Exception) {
                     // Do not leave an invisible pending row behind.
                     contentResolver.delete(uri, null, null)

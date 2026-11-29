@@ -136,6 +136,21 @@ void main() {
     expect(sanitized.createdAt.year, greaterThanOrEqualTo(2026));
   });
 
+  test('parse keeps a song whose duration is a JSON decimal', () {
+    // A file written by another tool may say 200.0; dropping the song would
+    // silently lose a like/history entry on an otherwise "successful" import.
+    final doubled = Map<String, dynamic>.from(song.toJson())
+      ..['duration'] = 200.0;
+    final data = BackupService.instance.parse(jsonEncode({
+      'app': 'atlas_music',
+      'version': 1,
+      'likes': [doubled],
+    }));
+
+    expect(data.likes.single.id, 'song-1');
+    expect(data.likes.single.duration, const Duration(seconds: 200));
+  });
+
   test('parse keeps sensible defaults when the file has no settings', () {
     final data = BackupService.instance.parse(jsonEncode({
       'app': 'atlas_music',
