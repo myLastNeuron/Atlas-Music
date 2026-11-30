@@ -15,6 +15,21 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
   dismissed songs and settings. Downloads, the profile photo and Spotify
   credentials stay on the phone. Playlist covers are kept only on a phone that
   still has the image.
+- **First-run backup detection**: the setup name screen now scans Downloads for
+  valid Atlas `.json` backups while it is already usable. When one is found it
+  shows the previous username, export date/time, playlists, songs, likes,
+  history and fetched-song counts, with **Restore Previous Backup** and
+  **Continue as New User** choices; multiple backups can be selected. Restoring
+  replaces the new profile and applies the backup through the same validation
+  and rollback-safe path as a manual import. When nothing is found the screen
+  is unchanged. On Android 10+ the scan uses MediaStore and needs no broad
+  storage access; Android 7–9 reads the public Downloads folder only when
+  storage access is already available.
+- **Find backups on device**: Advanced settings now has a dedicated **Backup &
+  Restore** section with the existing file import plus a new scan action that
+  lists every readable Atlas backup in Downloads with its username, date and
+  library counts. On Android 7–9 that manual scan requests storage access; it
+  never asks for unrestricted file access.
 
 ### Fixed
 - **A restored playlist knows which songs are still downloaded**: the file

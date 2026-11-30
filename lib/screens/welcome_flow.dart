@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import '../services/backup_service.dart';
+import '../services/glass_settings.dart';
+import '../services/theme_settings.dart';
 import '../services/user_prefs.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_transitions.dart';
@@ -108,6 +111,39 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     setState(() => _showHome = true);
   }
 
+  /// Restores a backup found during onboarding. [BackupService.apply] snapshots
+  /// the current local data first and rolls it back if any write fails, so a
+  /// failed restore leaves the new profile and library untouched.
+  Future<bool> _onRestoreBackup(
+      BackupCandidate candidate, String enteredName) async {
+    try {
+      final theme = context.read<ThemeSettings>();
+      final glass = glassSettings(context);
+      await BackupService.instance
+          .apply(candidate.data, theme: theme, glass: glass);
+
+      final backupName = candidate.data.name?.trim();
+      final savedName = await _prefs.getName();
+      final name = (backupName != null && backupName.isNotEmpty)
+          ? backupName
+          : (enteredName.isNotEmpty
+              ? enteredName
+              : (savedName?.isNotEmpty == true ? savedName! : 'Music Lover'));
+      await _prefs.setName(name);
+      // The restored file already carries the choices the preferences step
+      // would ask for, so the restored account goes straight home.
+      await _prefs.setOnboardingDone();
+      if (!mounted) return false;
+      setState(() {
+        _name = name;
+        _showHome = true;
+      });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return LiquidBackground(
@@ -143,7 +179,11 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     if (_name == null) {
       return SafeArea(
         key: const ValueKey('stage_onboarding'),
-        child: OnboardingContent(onContinue: _onNameComplete),
+        child: OnboardingContent(
+          onContinue: _onNameComplete,
+          scanBackups: () => BackupService.instance.scanBackups(),
+          onRestore: _onRestoreBackup,
+        ),
       );
     }
     if (!_showHome) {

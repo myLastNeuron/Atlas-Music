@@ -176,6 +176,32 @@ void main() {
     );
   });
 
+  test('scan results keep valid backups once, newest first', () {
+    final older = Map<String, dynamic>.from(backupJson())
+      ..['name'] = 'Older'
+      ..['exportedAt'] = '2026-01-01T00:00:00.000Z';
+    final newer = Map<String, dynamic>.from(backupJson())
+      ..['name'] = 'Newer'
+      ..['exportedAt'] = '2026-02-01T00:00:00.000Z';
+
+    final found = BackupService.instance.candidatesFromScan([
+      {'name': 'old.json', 'modifiedAt': 1, 'content': jsonEncode(older)},
+      {'name': 'broken.json', 'content': '{not json'},
+      {
+        'name': 'other.json',
+        'content': jsonEncode({'app': 'other'})
+      },
+      {'name': 'new.json', 'content': jsonEncode(newer)},
+      // The same file copied twice is shown once.
+      {'name': 'copy.json', 'content': jsonEncode(newer)},
+    ]);
+
+    expect(found.length, 2);
+    expect(found.first.fileName, 'new.json');
+    expect(found.first.data.name, 'Newer');
+    expect(found.last.data.name, 'Older');
+  });
+
   test('parse keeps the format version', () {
     expect(
       BackupService.instance.parse(jsonEncode({'app': 'atlas_music'})).version,
@@ -422,6 +448,39 @@ void main() {
       final restored = (await storage.getPlaylists()).single;
       expect(restored.offlineSongIds, isEmpty);
       expect(restored.isDownloaded, isFalse);
+    });
+
+    test('a failed restore rolls the previous library and name back', () async {
+      final storage = StorageService();
+      final prefs = UserPrefs();
+      await prefs.setName('Keeper');
+      await storage.replaceLikedSongs([song]);
+      await storage.replacePlaylists([
+        Playlist(
+          id: 'keep-me',
+          name: 'Keep Me',
+          createdAt: DateTime.utc(2026, 1, 1),
+          songs: [song],
+        ),
+      ]);
+
+      // jsonEncode cannot write this stats value, so the restore fails after
+      // it has already replaced likes and playlists.
+      final broken = BackupData(
+        name: 'Broken',
+        listeningStats: {
+          'song-1': {'value': Object()},
+        },
+      );
+
+      await expectLater(
+        BackupService.instance.apply(broken, theme: ThemeSettings()),
+        throwsA(anything),
+      );
+
+      expect((await storage.getLikedSongs()).single.id, song.id);
+      expect((await storage.getPlaylists()).single.id, 'keep-me');
+      expect(await prefs.getName(), 'Keeper');
     });
   });
 

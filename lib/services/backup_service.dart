@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../models/auto_find.dart';
@@ -24,6 +25,28 @@ class ExportResult {
   /// The name the file actually got. MediaStore appends " (1)" to a same-name
   /// file, so this is not always the name that was requested.
   final String? fileName;
+}
+
+/// A valid Atlas backup found on the device, with the file it came from.
+/// The parsed data is kept so restoring does not read and validate the file a
+/// second time.
+class BackupCandidate {
+  const BackupCandidate({
+    required this.fileName,
+    required this.data,
+    this.modifiedAt,
+  });
+
+  final String fileName;
+  final BackupData data;
+
+  /// The file's modification time, used only when the backup itself does not
+  /// say when it was exported.
+  final DateTime? modifiedAt;
+
+  /// Newest first when several backups are found.
+  DateTime get moment =>
+      data.exportedAt ?? modifiedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
 }
 
 /// One imported/exported backup. Export writes every field; import tolerates
@@ -157,6 +180,101 @@ class BackupService {
     final raw = await _channel.invokeMethod<String>('pickJsonFile');
     if (raw == null) return null;
     return parse(raw);
+  }
+
+  /// Looks for exported Atlas backups in the phone's Downloads. Android 10+
+  /// uses MediaStore, which only exposes this app's own files without broad
+  /// storage access; older Android asks for READ when [requestPermission] is
+  /// true. [requestPermission] stays false during onboarding so a missing
+  /// grant cannot turn into a permission dialog before the user asks.
+  ///
+  /// Unreadable, oversized and non-Atlas files are skipped. A failed scan is
+  /// an empty list, never an error the onboarding screen has to handle.
+  Future<List<BackupCandidate>> scanBackups(
+      {bool requestPermission = false}) async {
+    if (!Platform.isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<dynamic>(
+        'scanBackupFiles',
+        {'requestPermission': requestPermission},
+      );
+      if (raw == null) return const [];
+      return candidatesFromScan(raw);
+    } on PlatformException {
+      return const [];
+    } on MissingPluginException {
+      return const [];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Parses the native scan result: every entry is validated with [parse], and
+  /// an exact duplicate file (same bytes copied twice) is shown once.
+  @visibleForTesting
+  List<BackupCandidate> candidatesFromScan(List<dynamic> raw) {
+    final out = <BackupCandidate>[];
+    final seenContent = <String>{};
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final content = map['content'];
+      if (content is! String || !seenContent.add(content)) continue;
+      final data = _try(() => parse(content));
+      if (data == null) continue;
+      final name = map['name'];
+      final modified = map['modifiedAt'];
+      out.add(BackupCandidate(
+        fileName:
+            name is String && name.isNotEmpty ? name : 'Atlas backup.json',
+        data: data,
+        modifiedAt: modified is num
+            ? DateTime.fromMillisecondsSinceEpoch(modified.toInt())
+            : null,
+      ));
+    }
+    out.sort((a, b) => b.moment.compareTo(a.moment));
+    return out;
+  }
+
+  static const _months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  /// "20 Nov 2026, 15:42" in the phone's own timezone, matching how the rest
+  /// of the app writes dates to a person. No intl dependency for one line.
+  static String formatMoment(DateTime utc) {
+    final t = utc.toLocal();
+    final hour = t.hour.toString().padLeft(2, '0');
+    final minute = t.minute.toString().padLeft(2, '0');
+    return '${t.day} ${_months[t.month - 1]} ${t.year}, $hour:$minute';
+  }
+
+  /// The counts shared by the onboarding card and the Settings import dialog.
+  /// Dates and names stay out so each place can label them in its own voice.
+  static List<String> summaryLines(BackupData backup) {
+    return [
+      if (backup.name != null) 'Name: ${backup.name}',
+      if (backup.exportedAt != null)
+        'Exported ${formatMoment(backup.exportedAt!)}',
+      '${backup.likes.length} liked songs',
+      '${backup.playlists.length} playlists '
+          '(${backup.playlistSongCount} songs)',
+      '${backup.recentlyPlayed.length} history entries',
+      '${backup.fetchedSongs.length} fetched songs',
+      '${backup.notInterested.length} dismissed songs',
+    ];
   }
 
   Future<ExportResult> _saveToDownloads(String filename, String content) async {

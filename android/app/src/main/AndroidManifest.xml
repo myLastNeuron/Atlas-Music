@@ -20,6 +20,10 @@
          needs no permission, hence the maxSdkVersion cap. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
+    <!-- Reading back a backup on Android 7-9 uses the same public Downloads
+         directory; Android 10+ queries MediaStore without a permission. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
     <!-- In-app updater: lets a downloaded release APK be handed to the system
          package installer. The user still grants "install unknown apps". -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>

@@ -31,50 +31,18 @@ class AdvancedSettingsScreen extends StatefulWidget {
   /// counts of everything that lands, and a warning that there is no undo.
   /// A static on the widget so a test can pin the wording without pumping it.
   static String describeBackup(BackupData backup) {
-    final exportedAt = backup.exportedAt;
     return <String>[
       'This replaces your current likes, playlists, history and settings. '
           'It cannot be undone — export first if you want to keep the current '
           'library.',
       '',
-      if (backup.name != null) 'Name: ${backup.name}',
-      if (exportedAt != null) 'Exported ${_describeMoment(exportedAt)}',
-      '${backup.likes.length} liked songs',
-      '${backup.playlists.length} playlists '
-          '(${backup.playlistSongCount} songs)',
-      '${backup.recentlyPlayed.length} history entries',
-      '${backup.fetchedSongs.length} fetched songs',
-      '${backup.notInterested.length} dismissed songs',
+      ...BackupService.summaryLines(backup),
       if (backup.version > BackupService.currentVersion) ...[
         '',
         'Made by a newer Atlas (format v${backup.version}). Only what this '
             'version understands will be restored.',
       ],
     ].join('\n');
-  }
-
-  static const _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
-  /// "20 Nov 2026, 15:42" in the phone's own timezone, matching how the rest
-  /// of the app writes dates to a person. No intl dependency for one line.
-  static String _describeMoment(DateTime utc) {
-    final t = utc.toLocal();
-    final hour = t.hour.toString().padLeft(2, '0');
-    final minute = t.minute.toString().padLeft(2, '0');
-    return '${t.day} ${_months[t.month - 1]} ${t.year}, $hour:$minute';
   }
 
   @override
@@ -307,7 +275,13 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
       ),
     );
     if (ok != true || !mounted) return;
+    await _restoreBackup(data);
+  }
 
+  /// Replaces the library and settings with [data]. [BackupService.apply]
+  /// snapshots the current state first and rolls it back if any write throws,
+  /// so a failed restore leaves the phone unchanged.
+  Future<void> _restoreBackup(BackupData data) async {
     setState(() => _busy = 'import');
     try {
       await BackupService.instance.apply(
@@ -323,14 +297,106 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
       );
     } catch (_) {
       if (!mounted) return;
-      // apply() rolls the library and settings back before rethrowing, so the
-      // phone really is unchanged: no "import again to retry" hedge.
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Import failed. Nothing was changed.')),
       );
     } finally {
       if (mounted) setState(() => _busy = null);
     }
+  }
+
+  /// Finds backups the app can read on this device, lets the user choose one,
+  /// then goes through the same confirmation and rollback-safe apply as the
+  /// file picker.
+  Future<void> _findBackups() async {
+    if (_transferBusy) return;
+    setState(() => _busy = 'scan');
+    List<BackupCandidate> found = const [];
+    try {
+      found = await BackupService.instance.scanBackups(requestPermission: true);
+    } catch (_) {
+      // A failed scan is the same as no backups; importing a file still works.
+    }
+    if (!mounted) return;
+    setState(() => _busy = null);
+    if (found.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No Atlas backups found. You can still import a file.'),
+        ),
+      );
+      return;
+    }
+
+    final selected = await showDialog<BackupCandidate>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(found.length == 1
+            ? 'Backup found'
+            : '${found.length} backups found'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: found.length,
+            separatorBuilder: (_, __) =>
+                Divider(height: 1, color: AppColors.line),
+            itemBuilder: (_, index) {
+              final candidate = found[index];
+              final backup = candidate.data;
+              final when = backup.exportedAt;
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history_rounded, size: 20),
+                title: Text(
+                  backup.name ?? 'Unnamed account',
+                  style: const TextStyle(fontSize: 14),
+                ),
+                subtitle: Text(
+                  [
+                    if (when != null)
+                      'Exported ${BackupService.formatMoment(when)}',
+                    '${backup.playlists.length} playlists · '
+                        '${backup.likes.length} liked songs',
+                    '${backup.recentlyPlayed.length} history entries',
+                  ].join('\n'),
+                  style: TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                ),
+                onTap: () => Navigator.pop(context, candidate),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Restore this backup?'),
+        content: SingleChildScrollView(
+          child: Text(AdvancedSettingsScreen.describeBackup(selected.data)),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child:
+                  const Text('Replace', style: TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _restoreBackup(selected.data);
   }
 
   /// Plain-language explanation of how the app works under the hood — no
@@ -521,6 +587,93 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
               child: const Text('Reset to default'),
             ),
             const SizedBox(height: 24),
+            Text('Backup & Restore',
+                style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink)),
+            const SizedBox(height: 4),
+            Text(
+              'Your library stays on this phone. Export a .json file to '
+              'Downloads, or restore one already there.',
+              style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+            ),
+            const SizedBox(height: 8),
+            GlassPanel(
+              radius: 20,
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  MotionPress(
+                    scale: 0.99,
+                    child: ListTile(
+                      enabled: !_transferBusy,
+                      leading: const Icon(Icons.upload_file_outlined, size: 20),
+                      title: const Text('Export data',
+                          style: TextStyle(fontSize: 14)),
+                      subtitle: Text(
+                        'History, playlists, likes, name and settings → Downloads',
+                        style:
+                            TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                      ),
+                      trailing: _busy == 'export'
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(Icons.chevron_right, color: AppColors.mute),
+                      onTap: _exportBackup,
+                    ),
+                  ),
+                  Divider(height: 1, color: AppColors.line),
+                  MotionPress(
+                    scale: 0.99,
+                    child: ListTile(
+                      enabled: !_transferBusy,
+                      leading: const Icon(Icons.file_open_outlined, size: 20),
+                      title: const Text('Import data',
+                          style: TextStyle(fontSize: 14)),
+                      subtitle: Text(
+                        'Restore an Atlas backup .json file',
+                        style:
+                            TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                      ),
+                      trailing: _busy == 'import'
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(Icons.chevron_right, color: AppColors.mute),
+                      onTap: _importBackup,
+                    ),
+                  ),
+                  Divider(height: 1, color: AppColors.line),
+                  MotionPress(
+                    scale: 0.99,
+                    child: ListTile(
+                      enabled: !_transferBusy,
+                      leading:
+                          const Icon(Icons.find_in_page_outlined, size: 20),
+                      title: const Text('Find backups on device',
+                          style: TextStyle(fontSize: 14)),
+                      subtitle: Text(
+                        'Scan Downloads for Atlas backups',
+                        style:
+                            TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                      ),
+                      trailing: _busy == 'scan'
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(Icons.chevron_right, color: AppColors.mute),
+                      onTap: _findBackups,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
             GlassPanel(
               radius: 20,
               padding: EdgeInsets.zero,
@@ -577,50 +730,6 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                       trailing:
                           Icon(Icons.chevron_right, color: AppColors.mute),
                       onTap: _clearCache,
-                    ),
-                  ),
-                  Divider(height: 1, color: AppColors.line),
-                  MotionPress(
-                    scale: 0.99,
-                    child: ListTile(
-                      enabled: !_transferBusy,
-                      leading: const Icon(Icons.upload_file_outlined, size: 20),
-                      title: const Text('Export data',
-                          style: TextStyle(fontSize: 14)),
-                      subtitle: Text(
-                        'History, playlists, likes, name and settings → Downloads',
-                        style:
-                            TextStyle(fontSize: 12, color: AppColors.inkSoft),
-                      ),
-                      trailing: _busy == 'export'
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : Icon(Icons.chevron_right, color: AppColors.mute),
-                      onTap: _exportBackup,
-                    ),
-                  ),
-                  Divider(height: 1, color: AppColors.line),
-                  MotionPress(
-                    scale: 0.99,
-                    child: ListTile(
-                      enabled: !_transferBusy,
-                      leading: const Icon(Icons.file_open_outlined, size: 20),
-                      title: const Text('Import data',
-                          style: TextStyle(fontSize: 14)),
-                      subtitle: Text(
-                        'Restore an Atlas backup .json file',
-                        style:
-                            TextStyle(fontSize: 12, color: AppColors.inkSoft),
-                      ),
-                      trailing: _busy == 'import'
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : Icon(Icons.chevron_right, color: AppColors.mute),
-                      onTap: _importBackup,
                     ),
                   ),
                   Divider(height: 1, color: AppColors.line),

@@ -2,6 +2,7 @@ package com.atlas.music.atlas_music
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,6 +38,9 @@ class MainActivity : AudioServiceActivity() {
     private var pendingPickResult: MethodChannel.Result?
         get() = pendingPickResultRef
         set(value) { pendingPickResultRef = value }
+    private var pendingScanResult: MethodChannel.Result?
+        get() = pendingScanResultRef
+        set(value) { pendingScanResultRef = value }
 
     /// Launch requests parked for Dart, backed by process-scoped flags: a
     /// rotation (or process restore) recreates the Activity before Dart's
@@ -173,6 +177,12 @@ class MainActivity : AudioServiceActivity() {
                         )
                     }
                     "pickJsonFile" -> pickJsonFile(result)
+                    // Onboarding and "Find backups": list Atlas exports that
+                    // this app can read under scoped storage.
+                    "scanBackupFiles" -> scanBackupFiles(
+                        result,
+                        call.argument<Boolean>("requestPermission") ?: false
+                    )
                     else -> result.notImplemented()
                 }
             }
@@ -334,6 +344,17 @@ class MainActivity : AudioServiceActivity() {
             pendingStorageResult?.success(granted)
             pendingStorageResult = null
         }
+        if (requestCode == REQ_READ_STORAGE) {
+            val result = pendingScanResult
+            pendingScanResult = null
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startBackupScan(result)
+            } else {
+                result?.success(emptyList<Map<String, Any>>())
+            }
+        }
     }
 
     /// Backs the import flow's file picker. The document is read on a
@@ -383,6 +404,8 @@ class MainActivity : AudioServiceActivity() {
             pendingStorageResult = null
             pendingPickResult?.success(null)
             pendingPickResult = null
+            pendingScanResult?.success(emptyList<Map<String, Any>>())
+            pendingScanResult = null
         }
         super.onDestroy()
     }
@@ -442,6 +465,10 @@ class MainActivity : AudioServiceActivity() {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             PackageManager.PERMISSION_GRANTED
+
+    private fun hasReadPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED || hasWritePermission()
 
     private fun requestStoragePermission(result: MethodChannel.Result) {
         if (hasWritePermission()) {
@@ -574,6 +601,168 @@ class MainActivity : AudioServiceActivity() {
         return file
     }
 
+    /// Scans the downloads this app can read. Android 10+ uses MediaStore,
+    /// which needs no storage permission for the app's own exports; Android
+    /// 7-9 falls back to the public Downloads directory and asks for READ only
+    /// when the caller allowed a prompt (the Settings row). Onboarding scans
+    /// silently, so a missing permission reads as "no backups", never a dialog.
+    private fun scanBackupFiles(
+        result: MethodChannel.Result,
+        requestPermission: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasReadPermission()) {
+            if (!requestPermission || pendingScanResult != null) {
+                result.success(emptyList<Map<String, Any>>())
+                return
+            }
+            pendingScanResult = result
+            requestPermissions(
+                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                REQ_READ_STORAGE
+            )
+            return
+        }
+        startBackupScan(result)
+    }
+
+    private fun startBackupScan(result: MethodChannel.Result?) {
+        if (result == null) return
+        Thread {
+            val found = try {
+                collectBackupFiles()
+            } catch (_: Exception) {
+                emptyList<Map<String, Any>>()
+            }
+            runOnUiThread { result.success(found) }
+        }.start()
+    }
+
+    private fun collectBackupFiles(): List<Map<String, Any>> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            collectMediaStoreBackups()
+        } else {
+            collectLegacyBackups()
+        }
+    }
+
+    /// Only rows this app is allowed to see come back: MediaStore hides other
+    /// apps' Downloads from a scoped-storage caller, so this needs no broad
+    /// file access and never asks for MANAGE_EXTERNAL_STORAGE.
+    private fun collectMediaStoreBackups(): List<Map<String, Any>> {
+        val out = ArrayList<Map<String, Any>>()
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID,
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATE_MODIFIED,
+            MediaStore.MediaColumns.SIZE
+        )
+        contentResolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
+            arrayOf("%.json"),
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+            val nameCol =
+                cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+            val dateCol =
+                cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
+            val sizeCol =
+                cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            var totalBytes = 0L
+            while (cursor.moveToNext() && out.size < MAX_SCAN_FILES) {
+                val size = cursor.getLong(sizeCol)
+                if (size > MAX_BACKUP_BYTES) continue
+                if (size > 0 && totalBytes + size > MAX_SCAN_TOTAL_BYTES) break
+                val uri = ContentUris.withAppendedId(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    cursor.getLong(idCol)
+                )
+                val text = readBackupText(uri) ?: continue
+                if (!looksLikeAtlasBackup(text)) continue
+                totalBytes += text.length.toLong()
+                out.add(
+                    mapOf(
+                        "name" to (cursor.getString(nameCol) ?: "Atlas backup"),
+                        "modifiedAt" to cursor.getLong(dateCol) * 1000L,
+                        "content" to text
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun collectLegacyBackups(): List<Map<String, Any>> {
+        if (!hasReadPermission()) return emptyList()
+        val dir = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_DOWNLOADS
+        )
+        val files = try {
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.endsWith(".json", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?: return emptyList()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val out = ArrayList<Map<String, Any>>()
+        var totalBytes = 0L
+        for (file in files) {
+            if (out.size >= MAX_SCAN_FILES) break
+            val size = try {
+                file.length()
+            } catch (_: Exception) {
+                continue
+            }
+            if (size > MAX_BACKUP_BYTES) continue
+            if (totalBytes + size > MAX_SCAN_TOTAL_BYTES) break
+            val text = try {
+                file.readText(Charsets.UTF_8)
+            } catch (_: Exception) {
+                continue
+            }
+            if (text.length.toLong() > MAX_BACKUP_BYTES) continue
+            if (!looksLikeAtlasBackup(text)) continue
+            totalBytes += size
+            out.add(
+                mapOf(
+                    "name" to file.name,
+                    "modifiedAt" to file.lastModified(),
+                    "content" to text
+                )
+            )
+        }
+        return out
+    }
+
+    private fun readBackupText(uri: Uri): String? {
+        return try {
+            val declared = contentResolver.openAssetFileDescriptor(uri, "r")
+                ?.use { it.length } ?: -1L
+            if (declared > MAX_BACKUP_BYTES) return null
+            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                val out = StringBuilder()
+                val buffer = CharArray(16 * 1024)
+                while (true) {
+                    val read = reader.read(buffer)
+                    if (read < 0) break
+                    out.append(buffer, 0, read)
+                    if (out.length.toLong() > MAX_BACKUP_BYTES) {
+                        throw TooLargeException()
+                    }
+                }
+                out.toString()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun looksLikeAtlasBackup(text: String): Boolean =
+        text.contains("\"app\"") && text.contains("atlas_music")
+
     /// Providers label the same .json as application/json, text/plain or
     /// application/octet-stream, so all three are offered; the content is
     /// validated on the Dart side.
@@ -694,6 +883,7 @@ class MainActivity : AudioServiceActivity() {
         /// Process-scoped so a recreated Activity still resolves them.
         private var pendingStorageResultRef: MethodChannel.Result? = null
         private var pendingPickResultRef: MethodChannel.Result? = null
+        private var pendingScanResultRef: MethodChannel.Result? = null
 
         private const val CHANNEL = "atlas/permissions"
 
@@ -715,10 +905,16 @@ class MainActivity : AudioServiceActivity() {
         private const val REQ_MIC = 2003
         private const val REQ_STORAGE = 2005
         private const val REQ_PICK_JSON = 2006
+        private const val REQ_READ_STORAGE = 2007
 
         /// A backup is a few hundred KB at most; anything bigger is not an
         /// Atlas backup and is not read into memory.
         private const val MAX_BACKUP_BYTES = 20L * 1024 * 1024
+
+        /// Scanning is a convenience, not a file browser: cap how many files
+        /// and how much content are read before the Dart side validates them.
+        private const val MAX_SCAN_FILES = 20
+        private const val MAX_SCAN_TOTAL_BYTES = 32L * 1024 * 1024
         private const val PREFS = "atlas_boot"
         private const val KEY_ONBOARDED = "onboarded"
     }

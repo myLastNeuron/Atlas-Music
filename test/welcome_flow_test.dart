@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:atlas_music/models/playlist.dart';
+import 'package:atlas_music/models/song.dart';
+import 'package:atlas_music/services/backup_service.dart';
 import 'package:atlas_music/services/user_prefs.dart';
 import 'package:atlas_music/widgets/floating_glass_nav.dart';
 import 'package:atlas_music/widgets/liquid_background.dart';
@@ -40,6 +43,108 @@ void main() {
     expect(find.byKey(const ValueKey('name_continue')), findsOneWidget);
     await tester.enterText(find.byKey(const ValueKey('name_input')), 'Ada');
     expect(find.text('Ada'), findsOneWidget);
+  });
+
+  testWidgets('onboarding shows detected backups and restores the chosen one',
+      (tester) async {
+    final song = Song(
+      id: 'song-1',
+      title: 'Midnight Drive',
+      artist: 'Atlas',
+      thumbnailUrl: '',
+      duration: const Duration(seconds: 200),
+    );
+    BackupCandidate candidate(String name, String exportedAt) =>
+        BackupCandidate(
+          fileName: '$name.json',
+          data: BackupData(
+            name: name,
+            exportedAt: DateTime.parse(exportedAt),
+            likes: [song],
+            playlists: [
+              Playlist(
+                id: 'p-$name',
+                name: 'Night Mix',
+                songs: [song],
+                createdAt: DateTime.utc(2026, 1, 1),
+              ),
+            ],
+          ),
+        );
+    final older = candidate('Older', '2026-01-01T00:00:00.000Z');
+    final newer = candidate('Newer', '2026-02-01T00:00:00.000Z');
+    BackupCandidate? restored;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OnboardingContent(
+            onContinue: _noop,
+            scanBackups: () async => [newer, older],
+            onRestore: (chosen, _) async {
+              restored = chosen;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('backup_detected')), findsOneWidget);
+    expect(find.text('2 previous backups detected'), findsOneWidget);
+    expect(find.text('Newer'), findsOneWidget);
+    expect(find.text('Older'), findsOneWidget);
+    expect(find.textContaining('1 liked songs'), findsWidgets);
+
+    await tester.tap(find.text('Older'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('restore_backup')));
+    await tester.pumpAndSettle();
+
+    expect(restored, same(older));
+  });
+
+  testWidgets('continue as new user leaves the backup and resumes onboarding',
+      (tester) async {
+    var scans = 0;
+    var restores = 0;
+    String? continued;
+    const backup = BackupCandidate(
+      fileName: 'atlas-backup.json',
+      data: BackupData(name: 'Ravi'),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OnboardingContent(
+            onContinue: (name) => continued = name,
+            scanBackups: () async {
+              scans++;
+              return [backup];
+            },
+            onRestore: (_, __) async {
+              restores++;
+              return true;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('continue_new_user')));
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('backup_detected')), findsNothing);
+    expect(restores, 0);
+
+    await tester.enterText(find.byKey(const ValueKey('name_input')), 'Ada');
+    await tester.tap(find.byKey(const ValueKey('name_continue')));
+    await tester.pump();
+    expect(continued, 'Ada');
+    // Dismissing is not a delete: the scan ran once and the file is untouched.
+    expect(scans, 1);
   });
 
   testWidgets('floating nav has 4 tabs with active glow', (tester) async {
