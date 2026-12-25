@@ -8,28 +8,35 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 - **Backup and restore**: Advanced settings now has Export data, which writes
-  a `.json` into Downloads, and Import data, which restores that file after
-  showing what it will replace and when it was exported. The file carries play
+  a `.json` into `Documents/Atlas Music`, and Import data, which restores that
+  file after showing what it will replace and when it was exported. For older
+  backups in Downloads, select the `.json` directly with Import data rather
+  than granting access to the Downloads folder. The file carries play
   history, playlists (their songs, names, descriptions, covers and creation
   dates — never the downloaded audio), likes, the profile name, fetched songs,
   dismissed songs and settings. Downloads, the profile photo and Spotify
   credentials stay on the phone. Playlist covers are kept only on a phone that
   still has the image.
-- **First-run backup detection**: the setup name screen now scans Downloads for
-  valid Atlas `.json` backups while it is already usable. When one is found it
-  shows the previous username, export date/time, playlists, songs, likes,
-  history and fetched-song counts, with **Restore Previous Backup** and
-  **Continue as New User** choices; multiple backups can be selected. Restoring
-  replaces the new profile and applies the backup through the same validation
-  and rollback-safe path as a manual import. When nothing is found the screen
-  is unchanged. On Android 10+ the scan uses MediaStore and needs no broad
-  storage access; Android 7–9 reads the public Downloads folder only when
+- **First-run backup detection**: the setup name screen now scans
+  `Documents/Atlas Music` and Downloads for valid Atlas `.json` backups while
+  it is already usable. When one is found it shows the previous username,
+  export date/time, playlists, songs, likes, history and fetched-song counts,
+  with **Restore Previous Backup** and **Continue as New User** choices;
+  multiple backups can be selected. Restoring replaces the new profile and
+  applies the backup through the same validation and rollback-safe path as a
+  manual import. **Choose backup file** lets you select a `.json` even when
+  other backups are found. The startup scan itself never
+  asks for permission. On Android 10+ the scan uses MediaStore and needs no
+  broad storage access; Android 7–9 reads the public folders only when
   storage access is already available.
 - **Find backups on device**: Advanced settings now has a dedicated **Backup &
   Restore** section with the existing file import plus a new scan action that
-  lists every readable Atlas backup in Downloads with its username, date and
-  library counts. On Android 7–9 that manual scan requests storage access; it
-  never asks for unrestricted file access.
+  lists up to 20 distinct backups with their usernames, dates and library
+  counts. On Android 10+ the first manual scan opens the folder picker.
+  Atlas reuses folder access when available. Use **Change folder** in setup
+  or Advanced settings to search elsewhere. On Android 7-9 the manual
+  scan requests storage access. Onboarding never asks for file access
+  automatically, and the app never asks for unrestricted file access.
 
 ### Fixed
 - **A restored playlist knows which songs are still downloaded**: the file

@@ -101,7 +101,9 @@ Search YouTube Music, build playlists, follow synced lyrics, and keep listening 
 
 ### Backup and restore
 
-- **Advanced settings → Export data** writes one `.json` into Downloads: likes, playlists (their songs, names, descriptions and covers, never the downloaded audio), play history, listening stats, search history, dismissed songs, the Auto song fetch history, the profile name and the settings (appearance, glass level, player mode, language, genres, artists). The file records when it was exported.
+- For an older backup directly in Downloads, use **Choose backup file** during setup or **Advanced settings → Import data** to select the `.json`. Android 11 and later won’t let you select the Downloads folder itself.
+- To search a different folder, use **Change folder** during setup or after **Advanced settings → Find backups on device**, even if the search found nothing.
+- **Advanced settings → Export data** writes one `.json` into `Documents/Atlas Music`: likes, playlists (their songs, names, descriptions and covers, never the downloaded audio), play history, listening stats, search history, dismissed songs, the Auto song fetch history, the profile name and the settings (appearance, glass level, player mode, language, genres, artists). The file records when it was exported.
 - **Advanced settings → Import data** opens the system file picker, shows when the file was exported and how many likes, playlists, history entries, fetched and dismissed songs it carries, and only then replaces the current ones.
 - A restore always replaces everything, and there is no undo — export first if you want to keep the current library. If a write fails mid-restore, the previous library and settings are put back. Songs still downloaded on this phone stay marked offline in the playlists that hold them.
 - Downloads, the profile photo and Spotify credentials are never in the backup: the audio stays on the device and the other two are per-install secrets.
@@ -254,7 +256,7 @@ Atlas has no accounts, no cloud sync, and no analytics. Everything below stays o
 - Spotify credentials, if you choose to enter them for playlist matching.
 - Auto listen history.
 
-The cache is capped at **1 GB** with a **30-day TTL**. Eviction is oldest-first, and files belonging to the currently playing queue are never evicted. The app sets `allowBackup="false"`, so Android will not copy this data into a device backup — export a `.json` from Advanced settings before uninstalling if you want to keep your library, and note that the file you export sits in Downloads, outside the app's own storage.
+The cache is capped at **1 GB** with a **30-day TTL**. Eviction is oldest-first, and files belonging to the currently playing queue are never evicted. The app sets `allowBackup="false"`, so Android will not copy this data into a device backup — export a `.json` from Advanced settings before uninstalling if you want to keep your library, and note that the file you export sits in `Documents/Atlas Music`, outside the app's own storage.
 
 ### Android permissions
 

@@ -58,8 +58,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
   int _cacheBytes = 0;
   String _version = '';
 
-  /// 'export' or 'import' while a backup file is being written, read or
-  /// applied. Null when idle.
+  /// 'export', 'import' or 'scan' during a backup operation. Null when idle.
   String? _busy;
   bool get _transferBusy => _busy != null;
 
@@ -189,7 +188,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
   }
 
   /// Writes history, playlists, likes, name and settings to a .json in
-  /// Downloads. Downloads themselves stay on the device.
+  /// Documents/Atlas Music. Downloaded songs stay on the device.
   Future<void> _exportBackup() async {
     if (_transferBusy) return;
     // Read both from context before the first await.
@@ -215,7 +214,8 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
       // A denied storage permission is not a failed write: say which one it
       // was, so the user knows whether to try again or change a setting.
       message = switch (saved.outcome) {
-        ExportOutcome.saved => 'Saved to Downloads: ${saved.fileName}',
+        ExportOutcome.saved =>
+          'Saved to Documents/Atlas Music: ${saved.fileName}',
         ExportOutcome.permissionDenied =>
           'Storage access was denied, so the backup was not saved.',
         ExportOutcome.unsupported => 'Export is only available on Android.',
@@ -308,26 +308,52 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
   /// Finds backups the app can read on this device, lets the user choose one,
   /// then goes through the same confirmation and rollback-safe apply as the
   /// file picker.
-  Future<void> _findBackups() async {
+  Future<void> _findBackups({bool chooseNewFolder = false}) async {
     if (_transferBusy) return;
     setState(() => _busy = 'scan');
     List<BackupCandidate> found = const [];
+    String? error;
     try {
-      found = await BackupService.instance.scanBackups(requestPermission: true);
+      found = await BackupService.instance.scanBackups(
+        requestPermission: true,
+        chooseNewFolder: chooseNewFolder,
+      );
+    } on PlatformException catch (e) {
+      if (e.code == 'cancelled') return;
+      error = e.code == 'folder_access'
+          ? 'Atlas can’t access that folder.'
+          : 'Could not search for backups.';
     } catch (_) {
-      // A failed scan is the same as no backups; importing a file still works.
+      error = 'Could not search for backups.';
+    } finally {
+      if (mounted) setState(() => _busy = null);
     }
     if (!mounted) return;
-    setState(() => _busy = null);
+
+    final actions = [
+      TextButton(
+        onPressed: () {
+          Navigator.pop(context);
+          _findBackups(chooseNewFolder: true);
+        },
+        child: const Text('Change folder'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+    ];
     if (found.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No Atlas backups found. You can still import a file.'),
+      await showDialog<void>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: Text(error ?? 'No Atlas backups found.'),
+          content: const Text('You can also select a file with Import data.'),
+          actions: actions,
         ),
       );
       return;
     }
-
     final selected = await showDialog<BackupCandidate>(
       context: context,
       builder: (_) => AlertDialog(
@@ -367,12 +393,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
             },
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-        ],
+        actions: actions,
       ),
     );
     if (selected == null || !mounted) return;
@@ -595,7 +616,8 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
             const SizedBox(height: 4),
             Text(
               'Your library stays on this phone. Export a .json file to '
-              'Downloads, or restore one already there.',
+              'Documents/Atlas Music, or restore one already there or in '
+              'Downloads.',
               style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
             ),
             const SizedBox(height: 8),
@@ -612,7 +634,8 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                       title: const Text('Export data',
                           style: TextStyle(fontSize: 14)),
                       subtitle: Text(
-                        'History, playlists, likes, name and settings → Downloads',
+                        'History, playlists, likes, name and settings → '
+                        'Documents/Atlas Music',
                         style:
                             TextStyle(fontSize: 12, color: AppColors.inkSoft),
                       ),
@@ -657,7 +680,7 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                       title: const Text('Find backups on device',
                           style: TextStyle(fontSize: 14)),
                       subtitle: Text(
-                        'Scan Downloads for Atlas backups',
+                        'Search for backups or change the folder to scan',
                         style:
                             TextStyle(fontSize: 12, color: AppColors.inkSoft),
                       ),

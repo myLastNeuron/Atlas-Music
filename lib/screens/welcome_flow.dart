@@ -182,6 +182,13 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         child: OnboardingContent(
           onContinue: _onNameComplete,
           scanBackups: () => BackupService.instance.scanBackups(),
+          findBackups: () => BackupService.instance
+              .scanBackups(requestPermission: true),
+          changeFolder: () => BackupService.instance.scanBackups(
+            requestPermission: true,
+            chooseNewFolder: true,
+          ),
+          pickBackup: BackupService.instance.pickAndParse,
           onRestore: _onRestoreBackup,
         ),
       );

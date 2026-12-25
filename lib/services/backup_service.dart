@@ -103,7 +103,7 @@ class BackupData {
 }
 
 /// Exports the user's history, playlists, likes, name, fetched songs and
-/// settings to a .json in the phone's Downloads folder, and restores that file.
+/// settings to a .json in Documents/Atlas Music, and restores that file.
 ///
 /// Downloads are deliberately not part of a backup: audio files stay on the
 /// device, and a playlist's downloaded flags/ids would point at files that do
@@ -182,27 +182,36 @@ class BackupService {
     return parse(raw);
   }
 
-  /// Looks for exported Atlas backups in the phone's Downloads. Android 10+
-  /// uses MediaStore, which only exposes this app's own files without broad
-  /// storage access; older Android asks for READ when [requestPermission] is
-  /// true. [requestPermission] stays false during onboarding so a missing
-  /// grant cannot turn into a permission dialog before the user asks.
+  /// Looks for exported Atlas backups in Documents/Atlas Music and Downloads
+  /// (including subfolders). Android 10+ MediaStore only exposes this app's
+  /// own files, so with [requestPermission] the first scan also opens the
+  /// system folder picker at Documents/Atlas Music and keeps that grant.
+  /// Android 7-9 asks for READ when [requestPermission] is true.
+  /// [requestPermission] stays false during onboarding so a missing grant
+  /// cannot turn into a dialog before the user asks.
   ///
-  /// Unreadable, oversized and non-Atlas files are skipped. A failed scan is
-  /// an empty list, never an error the onboarding screen has to handle.
-  Future<List<BackupCandidate>> scanBackups(
-      {bool requestPermission = false}) async {
-    if (!Platform.isAndroid) return const [];
+  /// [chooseNewFolder] bypasses a saved grant. Manual scans distinguish
+  /// cancellation and lost access from a successful but empty search.
+  Future<List<BackupCandidate>> scanBackups({
+    bool requestPermission = false,
+    bool chooseNewFolder = false,
+  }) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return const [];
     try {
       final raw = await _channel.invokeListMethod<dynamic>(
         'scanBackupFiles',
-        {'requestPermission': requestPermission},
+        {
+          'requestPermission': requestPermission,
+          'chooseNewFolder': chooseNewFolder,
+        },
       );
       if (raw == null) return const [];
       return candidatesFromScan(raw);
-    } on PlatformException {
-      return const [];
-    } on MissingPluginException {
+    } on PlatformException catch (e) {
+      if (requestPermission &&
+          (e.code == 'folder_access' || e.code == 'cancelled')) {
+        rethrow;
+      }
       return const [];
     } catch (_) {
       return const [];

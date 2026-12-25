@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:atlas_music/models/playlist.dart';
@@ -103,6 +106,166 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(restored, same(older));
+  });
+
+  testWidgets('onboarding find button scans on tap and shows the backup',
+      (tester) async {
+    var autoScans = 0;
+    var findScans = 0;
+    final backup = BackupCandidate(
+      fileName: 'atlas-backup.json',
+      data: BackupData(name: 'Ravi'),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OnboardingContent(
+            onContinue: _noop,
+            scanBackups: () async {
+              autoScans++;
+              return const [];
+            },
+            findBackups: () async {
+              findScans++;
+              return [backup];
+            },
+            onRestore: (_, __) async => true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // Startup scan is silent and the permission-asking scan waits for a tap.
+    expect(autoScans, 1);
+    expect(findScans, 0);
+    expect(find.byKey(const ValueKey('backup_detected')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('find_backups')));
+    await tester.pumpAndSettle();
+
+    expect(findScans, 1);
+    expect(find.byKey(const ValueKey('backup_detected')), findsOneWidget);
+    expect(find.text('Ravi'), findsOneWidget);
+  });
+
+  BackupCandidate candidate(String name) =>
+      BackupCandidate(fileName: '$name.json', data: BackupData(name: name));
+
+  testWidgets('late startup scan preserves manual results and selection',
+      (tester) async {
+    final startup = Completer<List<BackupCandidate>>();
+    final manual = Completer<List<BackupCandidate>>();
+    final second = candidate('Second');
+    BackupCandidate? restored;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: OnboardingContent(
+          onContinue: _noop,
+          scanBackups: () => startup.future,
+          findBackups: () => manual.future,
+          onRestore: (chosen, _) async {
+            restored = chosen;
+            return true;
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('find_backups')));
+    await tester.pump();
+    manual.complete([candidate('First'), second]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Second'));
+    await tester.pump();
+    startup.complete([candidate('Late')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Late'), findsNothing);
+    expect(find.text('First'), findsOneWidget);
+    expect(find.text('Second'), findsOneWidget);
+    final restore = find.byKey(const ValueKey('restore_backup'));
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(restored, same(second));
+  });
+
+  testWidgets('file picker previews before restore and cancellation keeps preview',
+      (tester) async {
+    BackupData? picked = const BackupData(name: 'Picked');
+    BackupData? restored;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: OnboardingContent(
+          onContinue: _noop,
+          scanBackups: () async => [candidate('Detected')],
+          pickBackup: () async => picked,
+          onRestore: (chosen, _) async {
+            restored = chosen.data;
+            return true;
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Detected'), findsOneWidget);
+    final choose = find.text('Choose backup file');
+    await tester.ensureVisible(choose);
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(find.text('Picked'), findsOneWidget);
+    picked = null;
+    await tester.tap(choose);
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Picked'), findsOneWidget);
+    expect(restored, isNull);
+    final restore = find.byKey(const ValueKey('restore_backup'));
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(restored?.name, 'Picked');
+  });
+
+  testWidgets('change folder recovers from empty and inaccessible folders',
+      (tester) async {
+    var changes = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: OnboardingContent(
+          onContinue: _noop,
+          findBackups: () async => [],
+          changeFolder: () async {
+            changes++;
+            if (changes == 1) throw PlatformException(code: 'folder_access');
+            if (changes == 2) return [candidate('Folder B')];
+            throw PlatformException(code: 'cancelled');
+          },
+          onRestore: (_, __) async => true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search folder'));
+    await tester.pumpAndSettle();
+    expect(find.text('No Atlas backups found there.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    final change = find.text('Change folder');
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Cannot access'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    expect(find.text('Folder B'), findsOneWidget);
+    await tester.ensureVisible(change);
+    await tester.tap(change);
+    await tester.pumpAndSettle();
+    expect(changes, 3);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('Folder B'), findsOneWidget);
   });
 
   testWidgets('continue as new user leaves the backup and resumes onboarding',

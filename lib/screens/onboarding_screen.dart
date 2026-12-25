@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/backup_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_transitions.dart';
@@ -18,11 +19,20 @@ class OnboardingContent extends StatefulWidget {
   /// Null in tests and previews; the app passes [BackupService.scanBackups].
   final Future<List<BackupCandidate>> Function()? scanBackups;
 
+  /// User-triggered scan. Unlike [scanBackups] this may ask for the folder
+  /// grant or Android 7-9 storage permission, so it only runs on a tap.
+  final Future<List<BackupCandidate>> Function()? findBackups;
+  final Future<List<BackupCandidate>> Function()? changeFolder;
+  final Future<BackupData?> Function()? pickBackup;
+
   const OnboardingContent({
     super.key,
     required this.onContinue,
     this.onRestore,
     this.scanBackups,
+    this.findBackups,
+    this.changeFolder,
+    this.pickBackup,
   });
 
   @override
@@ -40,6 +50,8 @@ class _OnboardingContentState extends State<OnboardingContent>
   List<BackupCandidate> _backups = const [];
   int _selected = 0;
   bool _restoring = false;
+  bool _searching = false;
+  int _request = 0;
   bool _backupsDismissed = false;
 
   @override
@@ -60,17 +72,59 @@ class _OnboardingContentState extends State<OnboardingContent>
   Future<void> _scanForBackups() async {
     final scanner = widget.scanBackups;
     if (scanner == null || widget.onRestore == null) return;
+    final request = ++_request;
     List<BackupCandidate> found;
     try {
       found = await scanner();
     } catch (_) {
       found = const [];
     }
-    if (!mounted || found.isEmpty) return;
+    if (!mounted || request != _request || found.isEmpty) return;
     setState(() {
       _backups = found;
       _selected = 0;
     });
+  }
+
+  Future<void> _findBackups([Future<List<BackupCandidate>> Function()? scan]) async {
+    if (_searching || _restoring) return;
+    final request = ++_request;
+    setState(() => _searching = true);
+    List<BackupCandidate> found = const [];
+    String? message;
+    try {
+      if (scan != null) {
+        found = await scan();
+        if (found.isEmpty) message = 'No Atlas backups found there.';
+      } else {
+        final data = await widget.pickBackup!();
+        if (data != null) {
+          found = [BackupCandidate(fileName: 'Atlas backup.json', data: data)];
+        }
+      }
+    } on FormatException catch (e) {
+      message = e.message;
+    } on PlatformException catch (e) {
+      if (e.code == 'folder_access') {
+        message = 'Cannot access that folder. Tap Change folder to try another.';
+      } else if (e.code != 'cancelled') {
+        message = e.message ?? 'Could not read that backup.';
+      }
+    } catch (_) {
+      message = 'Could not read that backup.';
+    }
+    if (!mounted || request != _request) return;
+    setState(() {
+      _searching = false;
+      if (found.isNotEmpty) {
+        _backups = found;
+        _selected = 0;
+        _backupsDismissed = false;
+      }
+    });
+    if (message != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 
   @override
@@ -229,7 +283,7 @@ class _OnboardingContentState extends State<OnboardingContent>
             height: 46,
             child: ElevatedButton(
               key: const ValueKey('restore_backup'),
-              onPressed: _restoring ? null : _restore,
+              onPressed: _restoring || _searching ? null : _restore,
               child: _restoring
                   ? SizedBox(
                       width: 18,
@@ -371,6 +425,40 @@ class _OnboardingContentState extends State<OnboardingContent>
                     const SizedBox(height: 20),
                     Stagger(index: 4, child: _backupCard()),
                   ],
+                  if (widget.pickBackup != null) ...[
+                    const SizedBox(height: 12),
+                    TextButton.icon(
+                      onPressed: _searching || _restoring ? null : _findBackups,
+                      icon: const Icon(Icons.file_open_outlined, size: 18),
+                      label: const Text('Choose backup file'),
+                    ),
+                    Text(
+                      'For backups in Downloads, choose the JSON file directly.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                    ),
+                  ],
+                  if (widget.findBackups != null)
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                        TextButton(
+                          key: const ValueKey('find_backups'),
+                          onPressed: _searching || _restoring
+                              ? null
+                              : () => _findBackups(widget.findBackups),
+                          child: const Text('Search folder'),
+                        ),
+                        if (widget.changeFolder != null)
+                          TextButton(
+                            onPressed: _searching || _restoring
+                                ? null
+                                : () => _findBackups(widget.changeFolder),
+                            child: const Text('Change folder'),
+                          ),
+                      ],
+                    ),
+                  if (_searching) const LinearProgressIndicator(),
                   const SizedBox(height: 24),
                   // Gradient continue button.
                   Stagger(

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -174,6 +175,38 @@ void main() {
       () => BackupService.instance.parse('{not json'),
       throwsFormatException,
     );
+  });
+
+  testWidgets('scan flags and folder errors distinguish manual from startup',
+      (tester) async {
+    const channel = MethodChannel('atlas/permissions');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    var code = 'folder_access';
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      throw PlatformException(code: code);
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final service = BackupService.instance;
+    expect(await service.scanBackups(), isEmpty);
+    for (final error in ['folder_access', 'cancelled']) {
+      code = error;
+      await expectLater(
+        service.scanBackups(
+          requestPermission: true,
+          chooseNewFolder: error == 'cancelled',
+        ),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', error)),
+      );
+    }
+    expect(calls.map((call) => call.method), everyElement('scanBackupFiles'));
+    expect(calls.map((call) => call.arguments), [
+      {'requestPermission': false, 'chooseNewFolder': false},
+      {'requestPermission': true, 'chooseNewFolder': false},
+      {'requestPermission': true, 'chooseNewFolder': true},
+    ]);
   });
 
   test('scan results keep valid backups once, newest first', () {

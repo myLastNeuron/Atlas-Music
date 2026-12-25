@@ -14,9 +14,11 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
@@ -181,7 +183,8 @@ class MainActivity : AudioServiceActivity() {
                     // this app can read under scoped storage.
                     "scanBackupFiles" -> scanBackupFiles(
                         result,
-                        call.argument<Boolean>("requestPermission") ?: false
+                        call.argument<Boolean>("requestPermission") ?: false,
+                        call.argument<Boolean>("chooseNewFolder") ?: false
                     )
                     else -> result.notImplemented()
                 }
@@ -362,6 +365,17 @@ class MainActivity : AudioServiceActivity() {
     /// stops at the cap even when the provider reports no length.
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_TREE) {
+            val result = pendingScanResult
+            pendingScanResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                result?.error("cancelled", "Folder selection cancelled.", null)
+            } else {
+                startBackupScan(result, uri)
+            }
+            return
+        }
         if (requestCode != REQ_PICK_JSON) return
         val result = pendingPickResult
         pendingPickResult = null
@@ -486,7 +500,10 @@ class MainActivity : AudioServiceActivity() {
         )
     }
 
-    /// Writes the backup into the public Downloads folder. Returns the saved
+    private fun backupRelativePath(): String =
+        "${Environment.DIRECTORY_DOCUMENTS}/$BACKUP_DIR"
+
+    /// Writes the backup into Documents/Atlas Music. Returns the saved
     /// file name, or null when the write failed.
     private fun saveToDownloads(filename: String, content: String): String? {
         return try {
@@ -496,13 +513,15 @@ class MainActivity : AudioServiceActivity() {
                     put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
                     put(
                         MediaStore.MediaColumns.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS
+                        backupRelativePath()
                     )
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val uri = contentResolver.insert(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
-                ) ?: return null
+                val collection = MediaStore.Files.getContentUri(
+                    MediaStore.VOLUME_EXTERNAL_PRIMARY
+                )
+                val uri = contentResolver.insert(collection, values)
+                    ?: throw IllegalStateException("no backup row")
                 try {
                     contentResolver.openOutputStream(uri)?.use {
                         it.write(content.toByteArray(Charsets.UTF_8))
@@ -515,15 +534,15 @@ class MainActivity : AudioServiceActivity() {
                         null,
                         null
                     )
-                    // A row left pending is invisible in Downloads: report a
+                    // A row left pending is invisible in Documents: report a
                     // failed write instead of claiming a file nobody can find.
                     if (published <= 0) {
                         throw IllegalStateException("row stayed pending")
                     }
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
                     // Do not leave an invisible pending row behind.
                     contentResolver.delete(uri, null, null)
-                    return null
+                    throw failure
                 }
                 // MediaStore may add " (1)" to a same-name file, so report the
                 // name it actually used.
@@ -546,8 +565,11 @@ class MainActivity : AudioServiceActivity() {
                 filename
             } else {
                 if (!hasWritePermission()) return null
-                val dir = Environment.getExternalStoragePublicDirectory(
-                    Environment.DIRECTORY_DOWNLOADS
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(
+                        Environment.DIRECTORY_DOCUMENTS
+                    ),
+                    BACKUP_DIR
                 )
                 if (!dir.exists() && !dir.mkdirs()) return null
                 val file = uniqueFile(dir, filename)
@@ -559,7 +581,8 @@ class MainActivity : AudioServiceActivity() {
                 )
                 file.name
             }
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            Log.w("AtlasBackup", "Export failed: ${failure.javaClass.simpleName}")
             null
         }
     }
@@ -567,25 +590,9 @@ class MainActivity : AudioServiceActivity() {
     /// Reads the picked document, refusing anything over the cap even when the
     /// provider reports an unknown length (-1).
     private fun readPickedFile(uri: Uri): String {
-        val declared = contentResolver.openAssetFileDescriptor(uri, "r")
-            ?.use { it.length } ?: -1L
-        if (declared > MAX_BACKUP_BYTES) throw TooLargeException()
-        val out = StringBuilder()
-        contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-            val buffer = CharArray(16 * 1024)
-            while (true) {
-                val read = reader.read(buffer)
-                if (read < 0) break
-                out.append(buffer, 0, read)
-                if (out.length.toLong() > MAX_BACKUP_BYTES) {
-                    throw TooLargeException()
-                }
-            }
-        } ?: throw IllegalStateException("no input stream")
-        return out.toString()
+        return contentResolver.openInputStream(uri)?.use { BackupScan().read(it) }
+            ?: throw IllegalStateException("no input stream")
     }
-
-    private class TooLargeException : Exception()
 
     /// Never overwrite an earlier backup on Android 7-9.
     private fun uniqueFile(dir: File, name: String): File {
@@ -601,55 +608,212 @@ class MainActivity : AudioServiceActivity() {
         return file
     }
 
-    /// Scans the downloads this app can read. Android 10+ uses MediaStore,
-    /// which needs no storage permission for the app's own exports; Android
-    /// 7-9 falls back to the public Downloads directory and asks for READ only
-    /// when the caller allowed a prompt (the Settings row). Onboarding scans
-    /// silently, so a missing permission reads as "no backups", never a dialog.
+    /// Automatic scans never prompt. Android 7-9 falls back to READ when
+    /// there is no saved folder and the user hasn't asked to pick one.
     private fun scanBackupFiles(
         result: MethodChannel.Result,
-        requestPermission: Boolean
+        requestPermission: Boolean,
+        chooseNewFolder: Boolean
     ) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !hasReadPermission()) {
-            if (!requestPermission || pendingScanResult != null) {
-                result.success(emptyList<Map<String, Any>>())
-                return
-            }
-            pendingScanResult = result
-            requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
-                REQ_READ_STORAGE
-            )
+        if (!requestPermission) {
+            startBackupScan(result, silent = true)
             return
         }
-        startBackupScan(result)
+        if (pendingScanResult != null) {
+            result.success(emptyList<Map<String, Any>>())
+            return
+        }
+        if (!chooseNewFolder) {
+            val legacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            if (savedBackupTree() != null || (legacy && hasReadPermission())) {
+                startBackupScan(result)
+                return
+            }
+            if (legacy) {
+                pendingScanResult = result
+                requestPermissions(
+                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE),
+                    REQ_READ_STORAGE
+                )
+                return
+            }
+        }
+        pendingScanResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    putExtra(
+                        DocumentsContract.EXTRA_INITIAL_URI,
+                        DocumentsContract.buildDocumentUri(
+                            "com.android.externalstorage.documents",
+                            "primary:${backupRelativePath()}"
+                        )
+                    )
+                }
+            }
+            startActivityForResult(intent, REQ_PICK_TREE)
+        } catch (_: Exception) {
+            pendingScanResult = null
+            result.error("folder_access", "Could not open the folder picker.", null)
+        }
     }
 
-    private fun startBackupScan(result: MethodChannel.Result?) {
+    private fun savedBackupTree(): Uri? {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val raw = prefs.getString(KEY_BACKUP_TREE, null) ?: return null
+        val uri = Uri.parse(raw)
+        val held = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isReadPermission
+        }
+        if (!held) {
+            prefs.edit().remove(KEY_BACKUP_TREE).apply()
+            return null
+        }
+        return uri
+    }
+
+    private fun rememberBackupTree(uri: Uri) {
+        val previous = savedBackupTree()
+        if (previous == uri) return
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+            // Temporary access still covers this scan. Keep the previous grant.
+            return
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_BACKUP_TREE, uri.toString()).apply()
+        if (previous != null) {
+            try {
+                contentResolver.releasePersistableUriPermission(
+                    previous, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // The previous permission was already revoked.
+            }
+        }
+    }
+
+    private fun startBackupScan(
+        result: MethodChannel.Result?,
+        selectedTree: Uri? = null,
+        silent: Boolean = false
+    ) {
         if (result == null) return
         Thread {
             val found = try {
-                collectBackupFiles()
+                collectBackupFiles(selectedTree, silent)
             } catch (_: Exception) {
-                emptyList<Map<String, Any>>()
+                runOnUiThread {
+                    result.error("folder_access", "Could not read that folder.", null)
+                }
+                return@Thread
             }
             runOnUiThread { result.success(found) }
         }.start()
     }
 
-    private fun collectBackupFiles(): List<Map<String, Any>> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            collectMediaStoreBackups()
-        } else {
-            collectLegacyBackups()
+    private fun collectBackupFiles(selectedTree: Uri?, silent: Boolean): List<Map<String, Any>> {
+        val scan = BackupScan()
+        try {
+            val tree = selectedTree ?: savedBackupTree()
+            if (tree != null) {
+                collectTreeBackups(tree, scan)
+                if (selectedTree != null) rememberBackupTree(selectedTree)
+            }
+        } catch (failure: Exception) {
+            if (!silent) throw failure
+        }
+        if (!scan.full) {
+            try {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    collectLegacyBackups(scan)
+                } else {
+                    collectMediaStoreBackups(scan)
+                }
+            } catch (_: Exception) {
+                // Keep readable tree results even if the fallback fails.
+            }
+        }
+        return scan.results
+    }
+
+    private fun collectTreeBackups(treeUri: Uri, scan: BackupScan) {
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        // Some providers list no children even when the directory was deleted.
+        val root = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+        check(contentResolver.query(
+            root, arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null
+        )?.use {
+            it.moveToFirst() && it.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR
+        } == true)
+        val dirs = java.util.ArrayDeque<Pair<String, Int>>()
+        dirs.add(rootId to 0)
+        var visitedDirs = 0
+        while (dirs.isNotEmpty() && !scan.full &&
+            visitedDirs < MAX_SCAN_DIRS
+        ) {
+            val (docId, depth) = dirs.removeFirst()
+            visitedDirs++
+            if (depth > MAX_SCAN_DEPTH) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri, docId
+            )
+            val cursor = try {
+                contentResolver.query(
+                    children,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                        DocumentsContract.Document.COLUMN_SIZE
+                    ),
+                    null,
+                    null,
+                    null
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (depth == 0) checkNotNull(cursor)
+            cursor?.use {
+                if (depth == 0) check(!it.extras.containsKey(DocumentsContract.EXTRA_ERROR))
+                while (!scan.full && it.moveToNext()) {
+                    val childId = it.getString(0) ?: continue
+                    val name = it.getString(1) ?: ""
+                    val mime = it.getString(2) ?: ""
+                    val modified = it.getLong(3)
+                    val size = it.getLong(4)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        dirs.add(childId to depth + 1)
+                        continue
+                    }
+                    if (!name.endsWith(".json", ignoreCase = true)) continue
+                    scan.consider(name, modified, size) {
+                        val uri = DocumentsContract.buildDocumentUriUsingTree(
+                            treeUri, childId
+                        )
+                        contentResolver.openInputStream(uri)
+                    }
+                }
+            }
         }
     }
 
     /// Only rows this app is allowed to see come back: MediaStore hides other
     /// apps' Downloads from a scoped-storage caller, so this needs no broad
     /// file access and never asks for MANAGE_EXTERNAL_STORAGE.
-    private fun collectMediaStoreBackups(): List<Map<String, Any>> {
-        val out = ArrayList<Map<String, Any>>()
+    private fun collectMediaStoreBackups(scan: BackupScan) {
+        val collection = MediaStore.Files.getContentUri(
+            MediaStore.VOLUME_EXTERNAL_PRIMARY
+        )
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -657,10 +821,16 @@ class MainActivity : AudioServiceActivity() {
             MediaStore.MediaColumns.SIZE
         )
         contentResolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            collection,
             projection,
-            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?",
-            arrayOf("%.json"),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND (" +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?)",
+            arrayOf(
+                "%.json",
+                "${Environment.DIRECTORY_DOWNLOADS}/%",
+                "${Environment.DIRECTORY_DOCUMENTS}/$BACKUP_DIR/%"
+            ),
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC"
         )?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -670,98 +840,66 @@ class MainActivity : AudioServiceActivity() {
                 cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)
             val sizeCol =
                 cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
-            var totalBytes = 0L
-            while (cursor.moveToNext() && out.size < MAX_SCAN_FILES) {
+            while (!scan.full && cursor.moveToNext()) {
                 val size = cursor.getLong(sizeCol)
-                if (size > MAX_BACKUP_BYTES) continue
-                if (size > 0 && totalBytes + size > MAX_SCAN_TOTAL_BYTES) break
-                val uri = ContentUris.withAppendedId(
-                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    cursor.getLong(idCol)
-                )
-                val text = readBackupText(uri) ?: continue
-                if (!looksLikeAtlasBackup(text)) continue
-                totalBytes += text.length.toLong()
-                out.add(
-                    mapOf(
-                        "name" to (cursor.getString(nameCol) ?: "Atlas backup"),
-                        "modifiedAt" to cursor.getLong(dateCol) * 1000L,
-                        "content" to text
+                val name = cursor.getString(nameCol) ?: "Atlas backup"
+                scan.consider(name, cursor.getLong(dateCol) * 1000L, size) {
+                    val uri = ContentUris.withAppendedId(
+                        collection, cursor.getLong(idCol)
                     )
-                )
-            }
-        }
-        return out
-    }
-
-    private fun collectLegacyBackups(): List<Map<String, Any>> {
-        if (!hasReadPermission()) return emptyList()
-        val dir = Environment.getExternalStoragePublicDirectory(
-            Environment.DIRECTORY_DOWNLOADS
-        )
-        val files = try {
-            dir.listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".json", ignoreCase = true) }
-                ?.sortedByDescending { it.lastModified() }
-                ?: return emptyList()
-        } catch (_: Exception) {
-            return emptyList()
-        }
-        val out = ArrayList<Map<String, Any>>()
-        var totalBytes = 0L
-        for (file in files) {
-            if (out.size >= MAX_SCAN_FILES) break
-            val size = try {
-                file.length()
-            } catch (_: Exception) {
-                continue
-            }
-            if (size > MAX_BACKUP_BYTES) continue
-            if (totalBytes + size > MAX_SCAN_TOTAL_BYTES) break
-            val text = try {
-                file.readText(Charsets.UTF_8)
-            } catch (_: Exception) {
-                continue
-            }
-            if (text.length.toLong() > MAX_BACKUP_BYTES) continue
-            if (!looksLikeAtlasBackup(text)) continue
-            totalBytes += size
-            out.add(
-                mapOf(
-                    "name" to file.name,
-                    "modifiedAt" to file.lastModified(),
-                    "content" to text
-                )
-            )
-        }
-        return out
-    }
-
-    private fun readBackupText(uri: Uri): String? {
-        return try {
-            val declared = contentResolver.openAssetFileDescriptor(uri, "r")
-                ?.use { it.length } ?: -1L
-            if (declared > MAX_BACKUP_BYTES) return null
-            contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
-                val out = StringBuilder()
-                val buffer = CharArray(16 * 1024)
-                while (true) {
-                    val read = reader.read(buffer)
-                    if (read < 0) break
-                    out.append(buffer, 0, read)
-                    if (out.length.toLong() > MAX_BACKUP_BYTES) {
-                        throw TooLargeException()
-                    }
+                    contentResolver.openInputStream(uri)
                 }
-                out.toString()
             }
-        } catch (_: Exception) {
-            null
         }
     }
 
-    private fun looksLikeAtlasBackup(text: String): Boolean =
-        text.contains("\"app\"") && text.contains("atlas_music")
+    private fun collectLegacyBackups(scan: BackupScan) {
+        if (!hasReadPermission()) return
+        val dirs = java.util.ArrayDeque<Pair<File, Int>>()
+        dirs.add(
+            Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS
+            ) to 0
+        )
+        dirs.add(
+            File(
+                Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOCUMENTS
+                ),
+                BACKUP_DIR
+            ) to 0
+        )
+        var visitedDirs = 0
+        while (dirs.isNotEmpty() && !scan.full &&
+            visitedDirs < MAX_SCAN_DIRS
+        ) {
+            val (dir, depth) = dirs.removeFirst()
+            visitedDirs++
+            if (depth > MAX_SCAN_DEPTH) continue
+            val files = try {
+                dir.listFiles()?.sortedByDescending { it.lastModified() }
+                    ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (file in files) {
+                if (scan.full) break
+                if (file.isDirectory) {
+                    dirs.add(file to depth + 1)
+                    continue
+                }
+                if (!file.name.endsWith(".json", ignoreCase = true)) continue
+                val size = try {
+                    file.length()
+                } catch (_: Exception) {
+                    continue
+                }
+                scan.consider(file.name, file.lastModified(), size) {
+                    file.inputStream()
+                }
+            }
+        }
+    }
 
     /// Providers label the same .json as application/json, text/plain or
     /// application/octet-stream, so all three are offered; the content is
@@ -906,16 +1044,13 @@ class MainActivity : AudioServiceActivity() {
         private const val REQ_STORAGE = 2005
         private const val REQ_PICK_JSON = 2006
         private const val REQ_READ_STORAGE = 2007
+        private const val REQ_PICK_TREE = 2008
 
-        /// A backup is a few hundred KB at most; anything bigger is not an
-        /// Atlas backup and is not read into memory.
-        private const val MAX_BACKUP_BYTES = 20L * 1024 * 1024
-
-        /// Scanning is a convenience, not a file browser: cap how many files
-        /// and how much content are read before the Dart side validates them.
-        private const val MAX_SCAN_FILES = 20
-        private const val MAX_SCAN_TOTAL_BYTES = 32L * 1024 * 1024
+        private const val MAX_SCAN_DIRS = 200
+        private const val MAX_SCAN_DEPTH = 8
         private const val PREFS = "atlas_boot"
         private const val KEY_ONBOARDED = "onboarded"
+        private const val KEY_BACKUP_TREE = "backup_tree"
+        private const val BACKUP_DIR = "Atlas Music"
     }
 }
