@@ -42,7 +42,7 @@ internal class BackupScan {
     }
 
     companion object {
-        private const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
+        internal const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
         private const val MAX_SCAN_TOTAL_BYTES = 32 * 1024 * 1024
         private const val MAX_SCAN_FILES = 20
     }

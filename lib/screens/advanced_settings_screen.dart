@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../media/cache_service.dart';
 import '../services/backup_service.dart';
 import '../services/glass_settings.dart';
+import '../services/snapshot_scheduler.dart';
 import '../services/storage_service.dart';
 import '../services/system_permissions.dart';
 import '../services/terms.dart';
@@ -127,6 +128,11 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
     }
     if (bytes >= 1024) return '${(bytes / 1024).round()} KB';
     return '$bytes B';
+  }
+
+  static String _intervalLabel(Duration value) {
+    if (value.inDays >= 7) return '7 days';
+    return '${value.inHours} hours';
   }
 
   /// Frees the streamed-song cache. Explicit downloads are user intent and
@@ -695,6 +701,170 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                   ),
                 ],
               ),
+            ),
+            const SizedBox(height: 24),
+            ListenableBuilder(
+              listenable: SnapshotScheduler.instance,
+              builder: (_, __) {
+                final scheduler = SnapshotScheduler.instance;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      header: true,
+                      child: Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            'Automatic snapshots',
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.action.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: AppColors.glassBorder),
+                            ),
+                            child: Text(
+                              'Beta',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Saves a backup to Documents/Atlas Music/snapshot.json, '
+                      'replacing the previous one. If a save is overdue when '
+                      'you open or return to Atlas, it catches up once. Runs '
+                      'only while the app is open.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.inkSoft,
+                      ),
+                    ),
+                    if (scheduler.snapshotBlocked) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Snapshot blocked: move or rename the existing '
+                        'snapshot.json in Documents/Atlas Music, then turn '
+                        'this off and on.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    GlassPanel(
+                      radius: 20,
+                      padding: EdgeInsets.zero,
+                      child: Column(
+                        children: [
+                          SwitchListTile(
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 16),
+                            shape: kRowPressShape,
+                            value: scheduler.enabled,
+                            onChanged: (value) async {
+                              final ok =
+                                  await scheduler.setEnabled(value);
+                              if (!context.mounted || !value || ok) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Storage access was denied, so automatic '
+                                    'snapshots stayed off.',
+                                  ),
+                                ),
+                              );
+                            },
+                            title: const Text(
+                              'Save automatically',
+                              style: TextStyle(fontSize: 14),
+                            ),
+                            subtitle: Text(
+                              scheduler.enabled
+                                  ? 'Every ${_intervalLabel(scheduler.interval)}'
+                                  : 'Off',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.inkSoft,
+                              ),
+                            ),
+                          ),
+                          Divider(height: 1, color: AppColors.line),
+                          Padding(
+                            padding:
+                                const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'How often',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final option
+                                        in SnapshotScheduler.intervals)
+                                      ChoiceChip(
+                                        label: Text(_intervalLabel(option)),
+                                        selected: scheduler.interval == option,
+                                        onSelected: (_) =>
+                                            scheduler.setInterval(option),
+                                        backgroundColor: AppColors.ink
+                                            .withValues(alpha: 0.08),
+                                        selectedColor: AppColors.action,
+                                        labelStyle: TextStyle(
+                                          color: scheduler.interval == option
+                                              ? AppColors.charcoal
+                                              : AppColors.ink,
+                                          fontWeight:
+                                              scheduler.interval == option
+                                                  ? FontWeight.bold
+                                                  : FontWeight.normal,
+                                        ),
+                                        side: BorderSide(
+                                            color: AppColors.glassBorder),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
             const SizedBox(height: 24),
             GlassPanel(

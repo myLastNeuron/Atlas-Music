@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -514,6 +515,156 @@ void main() {
       expect((await storage.getLikedSongs()).single.id, song.id);
       expect((await storage.getPlaylists()).single.id, 'keep-me');
       expect(await prefs.getName(), 'Keeper');
+    });
+  });
+
+  group('saveSnapshot', () {
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('saves restore-compatible content without permission prompts',
+        () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('atlas/permissions');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'saveSnapshot' ? true : false;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final prefs = UserPrefs();
+      await prefs.setName('Ravi');
+      await prefs.setVideoMode(true);
+      await prefs.setLanguage(MusicLanguage.hindi);
+      await prefs.setGenres({'Pop'});
+      await prefs.setArtists({'Atlas'});
+      await StorageService().replaceLikedSongs([song]);
+
+      final service = BackupService.instance;
+      final saved = await service.saveSnapshot(
+        theme: ThemeSettings(),
+        glass: null,
+        canWrite: () => true,
+      );
+      debugDefaultTargetPlatformOverride = null;
+
+      expect(saved, isTrue);
+      expect(calls.map((call) => call.method), ['saveSnapshot']);
+      final args = Map<String, dynamic>.from(calls.single.arguments as Map);
+      expect(args.keys, ['content']);
+      final backup = service.parse(args['content'] as String);
+      expect(backup.name, 'Ravi');
+      expect(backup.themeMode, 'grey');
+      expect(backup.glassLevel, 0.5);
+      expect(backup.videoMode, isTrue);
+      expect(backup.language, 'hindi');
+      expect(backup.genres, {'Pop'});
+      expect(backup.artists, {'Atlas'});
+      expect(backup.likes.single.id, song.id);
+
+      // Turning snapshots off skips the native write right before saving.
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final skipped = await service.saveSnapshot(
+        theme: ThemeSettings(),
+        glass: null,
+        canWrite: () => false,
+      );
+      debugDefaultTargetPlatformOverride = null;
+      expect(skipped, isFalse);
+      expect(calls.length, 1);
+    });
+
+    test('skips while a restore is applying', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('atlas/permissions');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var saves = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'saveSnapshot') saves++;
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final service = BackupService.instance;
+      final applying = service.apply(
+        const BackupData(name: 'Ravi'),
+        theme: ThemeSettings(),
+      );
+      final saved = await service.saveSnapshot(
+        theme: ThemeSettings(),
+        glass: null,
+        canWrite: () => true,
+      );
+      await applying;
+      debugDefaultTargetPlatformOverride = null;
+
+      expect(saved, isFalse);
+      expect(saves, 0);
+    });
+
+    test('rethrows snapshot_conflict and treats other platform errors as failed',
+        () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('atlas/permissions');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var code = 'snapshot_conflict';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: code);
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final service = BackupService.instance;
+      await expectLater(
+        service.saveSnapshot(
+          theme: ThemeSettings(),
+          glass: null,
+          canWrite: () => true,
+        ),
+        throwsA(isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          'snapshot_conflict',
+        )),
+      );
+
+      code = 'io_error';
+      final saved = await service.saveSnapshot(
+        theme: ThemeSettings(),
+        glass: null,
+        canWrite: () => true,
+      );
+      expect(saved, isFalse);
+    });
+
+    test('requestSnapshotPermission reuses the export permission', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('atlas/permissions');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final granted =
+          await BackupService.instance.requestSnapshotPermission();
+      debugDefaultTargetPlatformOverride = null;
+
+      expect(granted, isTrue);
+      expect(calls.map((call) => call.method), ['requestStoragePermission']);
     });
   });
 

@@ -18,6 +18,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.service.quicksettings.TileService
+import android.system.Os
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -177,6 +178,29 @@ class MainActivity : AudioServiceActivity() {
                             if (filename == null || content == null) null
                             else saveToDownloads(filename, content)
                         )
+                    }
+                    // Automatic snapshots: silent replace of snapshot.json in
+                    // Documents/Atlas Music; never touches manual exports.
+                    "saveSnapshot" -> {
+                        val content = call.argument<String>("content")
+                        if (content == null) {
+                            result.success(false)
+                        } else {
+                            Thread {
+                                try {
+                                    val saved = saveSnapshot(content)
+                                    runOnUiThread { result.success(saved) }
+                                } catch (_: SnapshotConflictException) {
+                                    runOnUiThread {
+                                        result.error(
+                                            "snapshot_conflict",
+                                            "Another app owns snapshot.json.",
+                                            null
+                                        )
+                                    }
+                                }
+                            }.start()
+                        }
                     }
                     "pickJsonFile" -> pickJsonFile(result)
                     // Onboarding and "Find backups": list Atlas exports that
@@ -585,6 +609,166 @@ class MainActivity : AudioServiceActivity() {
             Log.w("AtlasBackup", "Export failed: ${failure.javaClass.simpleName}")
             null
         }
+    }
+
+    private class SnapshotConflictException : Exception("snapshot.json conflict")
+
+    /// Silently replaces Documents/Atlas Music/snapshot.json. Never prompts
+    /// and never touches the timestamped manual exports beside it.
+    private fun saveSnapshot(content: String): Boolean {
+        if (!hasWritePermission()) return false
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        // Over the scan cap it could never be restored; keep the good snapshot.
+        if (bytes.size > BackupScan.MAX_BACKUP_BYTES) return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveSnapshotMediaStore(bytes)
+            } else {
+                saveSnapshotLegacy(bytes)
+            }
+        } catch (conflict: SnapshotConflictException) {
+            throw conflict
+        } catch (failure: Exception) {
+            Log.w("AtlasBackup", "Snapshot failed: ${failure.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun saveSnapshotMediaStore(bytes: ByteArray): Boolean {
+        val collection = MediaStore.Files.getContentUri(
+            MediaStore.VOLUME_EXTERNAL_PRIMARY
+        )
+        val relativePath = "${backupRelativePath()}/"
+        val existingId = contentResolver.query(
+            MediaStore.setIncludePending(collection),
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND " +
+                "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
+                "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?",
+            arrayOf(SNAPSHOT_NAME, relativePath, packageName),
+            "${MediaStore.MediaColumns._ID} ASC"
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+        if (existingId != null) {
+            val uri = ContentUris.withAppendedId(collection, existingId)
+            // Keep the old content so a failed write can put the previous
+            // snapshot back. Refuse to truncate when it cannot be read.
+            val previous = try {
+                contentResolver.openInputStream(uri)?.use {
+                    BackupScan().read(it).toByteArray(Charsets.UTF_8)
+                } ?: throw IllegalStateException("no previous snapshot")
+            } catch (failure: Exception) {
+                throw IllegalStateException("unreadable previous snapshot", failure)
+            }
+            try {
+                contentResolver.openOutputStream(uri, "wt")?.use {
+                    it.write(bytes)
+                } ?: throw IllegalStateException("no snapshot stream")
+                // Publish a row left pending by an interrupted insert.
+                val published = contentResolver.update(
+                    uri,
+                    ContentValues().apply {
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    },
+                    null,
+                    null
+                )
+                if (published <= 0) {
+                    throw IllegalStateException("snapshot stayed pending")
+                }
+                if (!isSnapshotRow(uri)) {
+                    throw IllegalStateException("snapshot row changed")
+                }
+                return true
+            } catch (failure: Exception) {
+                try {
+                    contentResolver.openOutputStream(uri, "wt")?.use {
+                        it.write(previous)
+                    }
+                } catch (_: Exception) {
+                    // Best effort: report the failure either way.
+                }
+                throw failure
+            }
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, SNAPSHOT_NAME)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = contentResolver.insert(collection, values)
+            ?: throw IllegalStateException("no snapshot row")
+        try {
+            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                ?: throw IllegalStateException("no snapshot stream")
+            val published = contentResolver.update(
+                uri,
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                },
+                null,
+                null
+            )
+            if (published <= 0) {
+                throw IllegalStateException("snapshot stayed pending")
+            }
+            // MediaStore auto-renames a colliding insert (snapshot (1).json);
+            // remove it instead of leaving a numbered duplicate, then report
+            // the foreign-file conflict.
+            if (!isSnapshotRow(uri)) {
+                throw SnapshotConflictException()
+            }
+        } catch (failure: Exception) {
+            contentResolver.delete(uri, null, null)
+            throw failure
+        }
+        return true
+    }
+
+    /// True when the row is still snapshot.json in Documents/Atlas Music.
+    private fun isSnapshotRow(uri: Uri): Boolean {
+        return contentResolver.query(
+            uri,
+            arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH
+            ),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            cursor.moveToFirst() &&
+                cursor.getString(0) == SNAPSHOT_NAME &&
+                cursor.getString(1)?.trimEnd('/') == backupRelativePath()
+        } == true
+    }
+
+    private fun saveSnapshotLegacy(bytes: ByteArray): Boolean {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOCUMENTS
+            ),
+            BACKUP_DIR
+        )
+        if (!dir.exists() && !dir.mkdirs()) return false
+        val target = File(dir, SNAPSHOT_NAME)
+        val temp = File.createTempFile("snapshot-", ".tmp", dir)
+        try {
+            temp.writeBytes(bytes)
+            // Rename replaces the old snapshot atomically; a failed write
+            // never truncates the previous good file.
+            Os.rename(temp.absolutePath, target.absolutePath)
+        } catch (failure: Exception) {
+            temp.delete()
+            throw failure
+        }
+        MediaScannerConnection.scanFile(
+            this, arrayOf(target.absolutePath),
+            arrayOf("application/json"), null
+        )
+        return true
     }
 
     /// Reads the picked document, refusing anything over the cap even when the
@@ -1052,5 +1236,6 @@ class MainActivity : AudioServiceActivity() {
         private const val KEY_ONBOARDED = "onboarded"
         private const val KEY_BACKUP_TREE = "backup_tree"
         private const val BACKUP_DIR = "Atlas Music"
+        private const val SNAPSHOT_NAME = "snapshot.json"
     }
 }

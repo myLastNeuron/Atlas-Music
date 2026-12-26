@@ -8,7 +8,9 @@ import 'screens/auto_finds_screen.dart';
 import 'screens/player_screen.dart';
 import 'screens/welcome_flow.dart';
 import 'services/auto_listen.dart';
+import 'services/glass_settings.dart';
 import 'services/identify_bridge.dart';
+import 'services/snapshot_scheduler.dart';
 import 'services/terms.dart';
 import 'services/theme_settings.dart';
 import 'services/user_prefs.dart';
@@ -108,7 +110,8 @@ class AtlasMusicApp extends StatefulWidget {
   State<AtlasMusicApp> createState() => _AtlasMusicAppState();
 }
 
-class _AtlasMusicAppState extends State<AtlasMusicApp> {
+class _AtlasMusicAppState extends State<AtlasMusicApp>
+    with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _playerRouteObserver = _PlayerRouteObserver();
   StreamSubscription<void>? _identifySub;
@@ -116,10 +119,12 @@ class _AtlasMusicAppState extends State<AtlasMusicApp> {
   StreamSubscription<void>? _autoStartSub;
   bool _sheetOpen = false;
   bool _pendingOpen = false;
+  bool _schedulerStarted = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final bridge = IdentifyBridge.instance;
     _identifySub = bridge.requests.listen((_) => _openIdentify());
     _historySub = bridge.historyRequests.listen((_) => _openAutoFinds());
@@ -170,7 +175,33 @@ class _AtlasMusicAppState extends State<AtlasMusicApp> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_schedulerStarted) return;
+    _schedulerStarted = true;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      // A cold start with no/non-resumed state waits for the resumed callback.
+      SnapshotScheduler.instance.pause();
+    }
+    SnapshotScheduler.instance.start(
+      theme: context.read<ThemeSettings>(),
+      glass: glassSettings(context),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      SnapshotScheduler.instance.resume();
+    } else {
+      SnapshotScheduler.instance.pause();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    SnapshotScheduler.instance.dispose();
     _identifySub?.cancel();
     _historySub?.cancel();
     _autoStartSub?.cancel();

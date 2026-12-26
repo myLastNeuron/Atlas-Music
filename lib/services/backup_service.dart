@@ -116,6 +116,11 @@ class BackupService {
   static const _appTag = 'atlas_music';
   static const _version = 1;
 
+  /// Changes on every restore, so a snapshot that read state across a restore
+  /// can tell its data is mixed and skip writing.
+  int _generation = 0;
+  bool _applying = false;
+
   /// The format this build writes. A file that says a higher number still
   /// imports — unknown keys are ignored — but the UI says so, because a newer
   /// Atlas may have changed what a known key means.
@@ -124,6 +129,87 @@ class BackupService {
   /// Saves a backup to Downloads. The outcome separates a denied permission
   /// from a failed write, so the UI can name the real problem.
   Future<ExportResult> export({
+    required String? name,
+    required ThemeSettings theme,
+    required GlassSettings? glass,
+    required bool videoMode,
+    required String language,
+    required Set<String> genres,
+    required Set<String> artists,
+  }) async {
+    final content = await _encodeBackup(
+      name: name,
+      theme: theme,
+      glass: glass,
+      videoMode: videoMode,
+      language: language,
+      genres: genres,
+      artists: artists,
+    );
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp = '${now.year}-${two(now.month)}-${two(now.day)}'
+        '-${two(now.hour)}${two(now.minute)}';
+    return _saveToDownloads('atlas-backup-$stamp.json', content);
+  }
+
+  /// Silently saves a backup snapshot using the same JSON as [export], without
+  /// asking for any permission. [canWrite] is checked right before the native
+  /// write so a snapshot never saves after the user turned it off. Returns
+  /// whether a snapshot was written; failures are silent except a
+  /// `snapshot_conflict` platform error, which the caller needs to see.
+  Future<bool> saveSnapshot({
+    required ThemeSettings theme,
+    required GlassSettings? glass,
+    required bool Function() canWrite,
+  }) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      final generation = _generation;
+      if (_applying) return false;
+      final prefs = UserPrefs();
+      final name = await prefs.getName();
+      final videoMode = await prefs.getVideoMode();
+      final language = await prefs.getLanguage();
+      final genres = await prefs.getGenres();
+      final artists = await prefs.getArtists();
+      final content = await _encodeBackup(
+        name: name,
+        theme: theme,
+        glass: glass,
+        videoMode: videoMode,
+        language: language.name,
+        genres: genres,
+        artists: artists,
+      );
+      if (_applying || generation != _generation || !canWrite()) return false;
+      final saved = await _channel
+          .invokeMethod<bool>('saveSnapshot', {'content': content});
+      return saved == true;
+    } on PlatformException catch (e) {
+      if (e.code == 'snapshot_conflict') rethrow;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opt-in only: asks for the same storage permission manual export uses.
+  Future<bool> requestSnapshotPermission() async {
+    if (defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      return await _requestStoragePermission() ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool?> _requestStoragePermission() =>
+      _channel.invokeMethod<bool>('requestStoragePermission');
+
+  Future<String> _encodeBackup({
     required String? name,
     required ThemeSettings theme,
     required GlassSettings? glass,
@@ -163,11 +249,7 @@ class BackupService {
           (await storage.getAutoFinds()).map((f) => f.toJson()).toList(),
       'playlists': playlists,
     };
-    final now = DateTime.now();
-    String two(int v) => v.toString().padLeft(2, '0');
-    final stamp = '${now.year}-${two(now.month)}-${two(now.day)}'
-        '-${two(now.hour)}${two(now.minute)}';
-    return _saveToDownloads('atlas-backup-$stamp.json', jsonEncode(data));
+    return jsonEncode(data);
   }
 
   /// Opens the system file picker and parses the chosen backup.
@@ -292,9 +374,7 @@ class BackupService {
     }
     try {
       // No prompt on Android 10+; older versions ask for storage access.
-      final granted =
-          await _channel.invokeMethod<bool>('requestStoragePermission') ??
-              false;
+      final granted = await _requestStoragePermission() ?? false;
       if (!granted) {
         return const ExportResult(ExportOutcome.permissionDenied);
       }
@@ -324,19 +404,26 @@ class BackupService {
   }) async {
     final storage = StorageService.instance;
     final prefs = UserPrefs();
-    final before = await _snapshot(storage, prefs, theme, glass);
+    _generation++;
+    _applying = true;
     try {
-      await _replaceLibrary(storage, data);
-      await _applySettings(prefs, theme, glass, data);
-    } catch (_) {
-      // Rethrow the original failure, but leave the phone as it was.
+      final before = await _snapshot(storage, prefs, theme, glass);
       try {
-        await _replaceLibrary(storage, before);
-        await _applySettings(prefs, theme, glass, before);
+        await _replaceLibrary(storage, data);
+        await _applySettings(prefs, theme, glass, data);
       } catch (_) {
-        // Rollback is best-effort; the caller reports the failure either way.
+        // Rethrow the original failure, but leave the phone as it was.
+        try {
+          await _replaceLibrary(storage, before);
+          await _applySettings(prefs, theme, glass, before);
+        } catch (_) {
+          // Rollback is best-effort; the caller reports the failure either way.
+        }
+        rethrow;
       }
-      rethrow;
+    } finally {
+      _applying = false;
+      _generation++;
     }
   }
 
