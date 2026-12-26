@@ -524,6 +524,37 @@ void main() {
       SharedPreferences.setMockInitialValues({});
     });
 
+    test('unreadable likes cannot overwrite the previous snapshot', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const channel = MethodChannel('atlas/permissions');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final writes = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        writes.add(call.arguments['content'] as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      Future<bool> save() => BackupService.instance.saveSnapshot(
+            theme: ThemeSettings(),
+            glass: null,
+            canWrite: () => true,
+          );
+      await StorageService().replaceLikedSongs([song]);
+      expect(await save(), isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('liked_songs', '[{');
+      expect(await save(), isFalse);
+      expect(BackupService.instance.parse(writes.single).likes.single.id, song.id);
+      expect(await StorageService().getLikedSongs(), isEmpty);
+
+      await StorageService().replaceLikedSongs([]);
+      expect(await save(), isTrue);
+      expect(BackupService.instance.parse(writes.last).likes, isEmpty);
+    });
+
     test('saves restore-compatible content without permission prompts',
         () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
