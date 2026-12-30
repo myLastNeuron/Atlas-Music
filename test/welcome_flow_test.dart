@@ -122,7 +122,7 @@ void main() {
       (tester) async {
     var autoScans = 0;
     var findScans = 0;
-    final backup = BackupCandidate(
+    const backup = BackupCandidate(
       fileName: 'atlas-backup.json',
       data: BackupData(name: 'Ravi'),
     );

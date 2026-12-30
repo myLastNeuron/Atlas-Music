@@ -500,7 +500,7 @@ void main() {
 
       // jsonEncode cannot write this stats value, so the restore fails after
       // it has already replaced likes and playlists.
-      final broken = BackupData(
+      const broken = BackupData(
         name: 'Broken',
         listeningStats: {
           'song-1': {'value': Object()},
