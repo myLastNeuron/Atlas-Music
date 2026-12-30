@@ -820,7 +820,9 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w600,
-                                    color: AppColors.ink,
+                                    color: scheduler.enabled
+                                        ? AppColors.ink
+                                        : AppColors.mute,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -833,19 +835,31 @@ class _AdvancedSettingsScreenState extends State<AdvancedSettingsScreen>
                                       ChoiceChip(
                                         label: Text(_intervalLabel(option)),
                                         selected: scheduler.interval == option,
-                                        onSelected: (_) =>
-                                            scheduler.setInterval(option),
+                                        // Null disables the chip while
+                                        // automatic snapshots are off.
+                                        onSelected: scheduler.enabled
+                                            ? (_) =>
+                                                scheduler.setInterval(option)
+                                            : null,
+                                        // Checkmark and weight changes would
+                                        // change chip widths and reflow the
+                                        // Wrap, shifting the page on tap.
+                                        showCheckmark: false,
                                         backgroundColor: AppColors.ink
                                             .withValues(alpha: 0.08),
-                                        selectedColor: AppColors.action,
+                                        selectedColor: scheduler.enabled
+                                            ? AppColors.action
+                                            : AppColors.ink
+                                                .withValues(alpha: 0.10),
+                                        disabledColor: AppColors.ink
+                                            .withValues(alpha: 0.04),
                                         labelStyle: TextStyle(
-                                          color: scheduler.interval == option
-                                              ? AppColors.charcoal
-                                              : AppColors.ink,
-                                          fontWeight:
-                                              scheduler.interval == option
-                                                  ? FontWeight.bold
-                                                  : FontWeight.normal,
+                                          color: !scheduler.enabled
+                                              ? AppColors.mute
+                                              : scheduler.interval == option
+                                                  ? AppColors.charcoal
+                                                  : AppColors.ink,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                         side: BorderSide(
                                             color: AppColors.glassBorder),

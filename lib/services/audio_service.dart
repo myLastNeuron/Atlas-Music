@@ -32,7 +32,10 @@ import 'quick_picks.dart';
 ///
 /// No provider-specific HTTP, parsing, or ranking logic lives here.
 class AudioPlayerService extends ChangeNotifier {
-  final AudioPlayer _player = AudioPlayer();
+  // Native request headers: no local cleartext proxy (the manifest forbids
+  // cleartext traffic). HLS header delivery uses ExoPlayer request properties.
+  final AudioPlayer _player =
+      AudioPlayer(useProxyForRequestHeaders: false);
 
   /// Metadata only (related/search for autoplay). Streams come from providers.
   final YouTubeService _youtubeService = YouTubeService();
@@ -246,8 +249,9 @@ class AudioPlayerService extends ChangeNotifier {
   // ticks, so a failing/empty build must not rebuild on every tick.
   DateTime? _continuationNotBefore;
   // Where the current queue came from ('quickPicks', 'playlist', 'search',
-  // 'artist', …). Only used for the shuffle exclusions and to restore a
-  // session; queue-end growth itself is origin-independent.
+  // 'artist', 'podcast', …). Explicit origins keep queues unfiltered;
+  // podcast queues end at their last episode instead of growing music tail
+  // rows or continuation. Also restored with the session.
   String _queueOrigin = 'default';
   bool _preparingContinuation = false;
   // Queue-end policy: true grows a personalized continuation when the queue
@@ -605,6 +609,58 @@ class AudioPlayerService extends ChangeNotifier {
       state != ProcessingState.completed &&
       position.inSeconds > 5;
 
+  /// Explicit user-chosen queues ('playlist', 'podcast') bypass the music
+  /// filter and play as-is; every other origin is filtered as discovery.
+  /// Pure, unit-tested.
+  static bool keepsQueueAsIs(String? queueOrigin) =>
+      queueOrigin == 'playlist' || queueOrigin == 'podcast';
+
+  /// Queue assignment rules for a fresh [queue] with [song] tapped.
+  /// [filtered] is the music-filtered copy of [queue]. Explicit origins keep
+  /// the queue as-is; a tapped podcast from a mixed music-origin list plays
+  /// solo as a podcast queue; a tapped song the filter dropped is re-inserted
+  /// at its kept position. Pure, unit-tested.
+  static ({List<Song> queue, int index, String origin}) selectQueue({
+    required Song song,
+    required List<Song> queue,
+    required List<Song> filtered,
+    String? queueOrigin,
+  }) {
+    final origin = queueOrigin ?? 'default';
+    if (song.isPodcast && !keepsQueueAsIs(queueOrigin)) {
+      return (queue: [song], index: 0, origin: 'podcast');
+    }
+    final base = keepsQueueAsIs(queueOrigin) ? queue : filtered;
+    var at = base.indexWhere((s) => s.id == song.id);
+    if (at >= 0) {
+      return (queue: base, index: at, origin: origin);
+    }
+    final fallback = List<Song>.from(base);
+    // The tapped song was dropped by the filter. Its RAW index counts the
+    // dropped songs too, so it would land the playhead past the songs that
+    // were kept before it (and skip them). Insert it after exactly those
+    // kept ones instead.
+    final rawAt = queue.indexWhere((s) => s.id == song.id);
+    final keptBefore = rawAt < 0
+        ? fallback.length
+        : queue
+            .take(rawAt)
+            .where((s) => fallback.any((f) => f.id == s.id))
+            .length;
+    at = keptBefore.clamp(0, fallback.length);
+    fallback.insert(at, song);
+    return (queue: fallback, index: at, origin: origin);
+  }
+
+  /// Podcast episodes can be hours long and would thrash the offline cache:
+  /// never speculatively prefetch them. Pure, unit-tested.
+  static bool canPrefetch(Song song) => !song.isPodcast;
+
+  /// Automatic offline wrap to cached tracks is music-only: podcast queues
+  /// pause for recovery instead. Explicit repeat-all is handled before this
+  /// check in playNext. Pure, unit-tested.
+  static bool allowsOfflineWrap(String queueOrigin) => queueOrigin != 'podcast';
+
   /// The rule behind [isCurrent], kept pure so it can be tested without a
   /// live audio player.
   static bool isSameSongTap({
@@ -644,6 +700,9 @@ class AudioPlayerService extends ChangeNotifier {
         song,
         refresh: refresh,
         findMusicVideo: (s) async {
+          // Episodes never borrow a music video. The callback stays provided
+          // so an art-track episode cannot fall back to its still image.
+          if (s.isPodcast) return null;
           final title = s.title;
           final artist = s.artist;
           final excludeId = s.videoId ?? s.id;
@@ -1177,11 +1236,12 @@ class AudioPlayerService extends ChangeNotifier {
     if (queue != null) {
       // GLOBAL rules: discovery queues (search, autoplay, recommendations)
       // never carry out-of-window or wrong-language songs.
-      // EXCEPTION: explicit playlists ('playlist') keep every imported song
-      // — the user chose them — so the queue is used as-is. A manually
-      // tapped song always plays regardless (id remap below).
+      // EXCEPTION: explicit playlists ('playlist') and podcast queues
+      // ('podcast') keep every item — the user chose them — so the queue is
+      // used as-is. A tapped podcast from another origin plays solo as a
+      // podcast queue; any other manually tapped song always plays regardless.
       List<Song> filtered = queue;
-      if (queueOrigin != 'playlist') {
+      if (!keepsQueueAsIs(queueOrigin) && !song.isPodcast) {
         try {
           final lang = await UserPrefs().getLanguage();
           filtered = SongFilter.apply(queue, language: lang);
@@ -1189,28 +1249,17 @@ class AudioPlayerService extends ChangeNotifier {
           filtered = queue;
         }
       }
-      var at = filtered.indexWhere((s) => s.id == song.id);
-      if (at < 0) {
-        final fallback = List<Song>.from(filtered);
-        // The tapped song was dropped by the filter. Its RAW index counts the
-        // dropped songs too, so it would land the playhead past the songs that
-        // were kept before it (and skip them). Insert it after exactly those
-        // kept ones instead.
-        final rawAt = queue.indexWhere((s) => s.id == song.id);
-        final keptBefore = rawAt < 0
-            ? fallback.length
-            : queue
-                .take(rawAt)
-                .where((s) => fallback.any((f) => f.id == s.id))
-                .length;
-        at = keptBefore.clamp(0, fallback.length);
-        fallback.insert(at, song);
-        filtered = fallback;
-      }
-      _queue = filtered;
-      _currentIndex = at;
+      // A newer tap owns the queue now: stale filtering must not overwrite it.
+      if (stale()) return false;
+      final selected = selectQueue(
+          song: song,
+          queue: queue,
+          filtered: filtered,
+          queueOrigin: queueOrigin);
+      _queue = selected.queue;
+      _currentIndex = selected.index;
       _autoplayOnEnd = autoplayOnEnd;
-      _queueOrigin = queueOrigin ?? 'default';
+      _queueOrigin = selected.origin;
       // A fresh explicit queue owns the future: a "Play next" from the old
       // context no longer applies.
       _playNextOverride = null;
@@ -1330,7 +1379,9 @@ class AudioPlayerService extends ChangeNotifier {
       }
       if (cached != null) {
         try {
-          await _playFile(cached.path, song, stale, gen,
+          await _playFile(
+              AudioSource.file(cached.path, tag: mediaTagFor(song)),
+              song, stale, gen,
               forceReload: forceReload);
           if (stale()) {
             return false;
@@ -1397,6 +1448,22 @@ class AudioPlayerService extends ChangeNotifier {
       // be the real connectivity proof. If resolution fails (DNS/timeout),
       // THEN treat as offline below.
 
+      // Podcasts stream instead of downloading the full episode: first the
+      // own HLS master from the shared video lookup, then the existing
+      // progressive audio source as fallback.
+      if (song.isPodcast) {
+        _loadStage = 'podcast';
+        final played = await _playPodcastStream(song, stale, gen, report,
+            forceReload: forceReload);
+        if (stale()) return false;
+        if (played) {
+          _commitSong(song, gen);
+          _finishPlaying();
+          return true;
+        }
+        return await _failResolve(song, gen, report, revertPending);
+      }
+
       // 2. RESOLVE through the provider chain. Bounded: provider budgets
       // are long (60s each), so an outer timeout guarantees this load can
       // never vanish silently no matter what a provider awaits inside.
@@ -1419,57 +1486,7 @@ class AudioPlayerService extends ChangeNotifier {
         return false;
       }
       if (source == null) {
-        // Nothing resolved at all: fail fast here instead of running a
-        // second doomed resolve inside the download step. Transient means a
-        // network/DNS/connection problem (regardless of the provider's scope
-        // tag, which can be unreliable): the SAME song must be retried, not
-        // cascaded past. Check both the scope field AND the detail string so
-        // a DNS/socket failure that got mislabelled song-scoped still counts
-        // as transient (otherwise the advance burns through the whole queue
-        // in milliseconds, hammering the resolver).
-        _lastLoadWasTransient = report.attempts.isEmpty ||
-            report.attempts.any((a) => a.scope != FailureScope.song) ||
-            report.attempts.any((a) {
-              final d = a.detail.toLowerCase();
-              return d.contains('socket') ||
-                  d.contains('dns') ||
-                  d.contains('host lookup') ||
-                  d.contains('unreachable') ||
-                  d.contains('connection') ||
-                  d.contains('timeout') ||
-                  d.contains('connectivity');
-            });
-        // If the failure looks like a network error, treat as offline
-        // so skip/pause logic kicks in instead of silently stopping.
-        final isNetworkFail = report.attempts.any((a) {
-          final d = a.detail.toLowerCase();
-          return d.contains('socket') ||
-              d.contains('dns') ||
-              d.contains('host lookup') ||
-              d.contains('unreachable') ||
-              d.contains('connection') ||
-              d.contains('timeout') ||
-              d.contains('connectivity');
-        });
-        // Report the last attempt, not the first: the toast must show the
-        // final fallback's error rather than an earlier provider's miss.
-        // A network miss gets a human message: the raw chain is cut at 140
-        // chars anyway and names no host the user can act on.
-        _noteFailure(isNetworkFail
-            ? 'Network timeout — check your connection'
-            : (report.attempts.isNotEmpty
-                ? report.attempts.last.detail
-                : 'no playable source found'));
-        if (isNetworkFail) {
-          _recordOfflineGate(song);
-          final base = _pendingIndex ?? _currentIndex;
-          return await _skipOrWaitOffline(song, gen, base, revertPending);
-        }
-        revertPending();
-        _isLoading = false;
-        notifyListeners();
-        _scheduleBackgroundRetry();
-        return false;
+        return await _failResolve(song, gen, report, revertPending);
       }
 
       // 3. DOWNLOAD the resolved source, verify it, play the file.
@@ -1511,7 +1528,9 @@ class AudioPlayerService extends ChangeNotifier {
       }
       if (audioFile != null) {
         try {
-          await _playFile(audioFile.path, song, stale, gen,
+          await _playFile(
+              AudioSource.file(audioFile.path, tag: mediaTagFor(song)),
+              song, stale, gen,
               forceReload: forceReload);
           if (stale()) {
             return false;
@@ -1736,6 +1755,8 @@ class AudioPlayerService extends ChangeNotifier {
       _prepareContinuation();
       return;
     }
+    // Episode files can be hours long: never speculatively cache them.
+    if (!canPrefetch(next)) return;
     // Handled this song already (cached hit or downloaded): matching on
     // the song alone stops the ~190ms tick re-trigger.
     if (_prefetchedSongIds.contains(next.id)) {
@@ -1810,6 +1831,7 @@ class AudioPlayerService extends ChangeNotifier {
       final i = _currentIndex + step;
       if (i >= _queue.length) break;
       final s = _queue[i];
+      if (!canPrefetch(s)) continue;
       if (_prefetchedSongIds.contains(s.id)) continue;
       if (_preloadedBlockedSongIds.contains(s.id)) continue;
       if (_preloadingSongIds.contains(s.id)) continue;
@@ -1822,7 +1844,10 @@ class AudioPlayerService extends ChangeNotifier {
   Song? _computeNextSong() {
     if (_playNextOverride != null) return _playNextOverride;
     if (_queue.isEmpty || _currentIndex < 0) return null;
-    if (_shuffle && _queue.length > 1 && _queueOrigin != 'search') {
+    if (_shuffle &&
+        _queue.length > 1 &&
+        _queueOrigin != 'search' &&
+        _queueOrigin != 'podcast') {
       int next;
       do {
         next = _random.nextInt(_queue.length);
@@ -1850,6 +1875,7 @@ class AudioPlayerService extends ChangeNotifier {
   /// Every terminal state chains _ensurePrefetch so the window moves on
   /// to the following song instead of stalling on one hopeless one.
   Future<void> _preloadNextSong(Song song) async {
+    if (!canPrefetch(song)) return;
     if (_preloadingSongIds.contains(song.id)) {
       return;
     }
@@ -1968,6 +1994,8 @@ class AudioPlayerService extends ChangeNotifier {
     if (_preparingContinuation) return;
     if (_currentSong == null) return;
     if (!_autoplayOnEnd) return;
+    // Podcast queues end at their last episode: never grow music continuation.
+    if (_queueOrigin == 'podcast') return;
     // Failure cooldown: this runs on position ticks, so an empty/failed
     // build must not rebuild storage+network state on every ~190ms tick.
     final now = DateTime.now();
@@ -2016,10 +2044,15 @@ class AudioPlayerService extends ChangeNotifier {
     try {
       final cur = _currentSong;
       if (cur == null) return const [];
-      final recent = await _storage.getRecentlyPlayed();
+      // Episodes never seed or score music continuation.
+      final recent = (await _storage.getRecentlyPlayed())
+          .where((s) => !s.isPodcast)
+          .toList();
       final stats = await _storage.getListeningStats();
       final topArtists = await _storage.getTopArtists(limit: 10);
-      final liked = await _storage.getLikedSongs();
+      final liked = (await _storage.getLikedSongs())
+          .where((s) => !s.isPodcast)
+          .toList();
       final notInterested = await _storage.getNotInterested();
       final searches = await _storage.getSearchHistory();
       MusicLanguage lang = MusicLanguage.all;
@@ -2196,22 +2229,29 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
-  /// Queue-end growth: play what the background prepare already appended,
-  /// else build the continuation now and play it. Never stops, never pauses,
-  /// never repeats the finished queue.
+  /// Music queue-end growth: play what the background prepare already
+  /// appended, else build the continuation now and play it. Never stops,
+  /// never pauses, never repeats the finished queue. Podcast queues return
+  /// before this.
   Future<bool> _playContinuation() async {
     _resyncIndex();
     if (_currentIndex < _queue.length - 1) {
       final target = _queue[_currentIndex + 1];
       if (await _playWithRetry(target, _currentIndex + 1)) return true;
     }
+    // Capture AFTER a failed advance: _playWithRetry bumped the generation
+    // itself, and that must not make this build look stale.
+    final gen = _playGen;
     final picks = await _buildContinuation(count: 10);
+    // A newer queue owns playback now: never append to it.
+    if (gen != _playGen || _queueOrigin == 'podcast') return true;
     var songs = picks.map((p) => p.song).toList();
     // Never strand playback: if the ranked pool came back empty (all
     // candidates were long-form/music videos/unknown length), fall back to
     // the user's own library, which needs no network.
     if (songs.isEmpty) {
       songs = await _libraryFallbackSongs();
+      if (gen != _playGen || _queueOrigin == 'podcast') return true;
     }
     if (songs.isEmpty) {
       _noteFailure('could not build continuation');
@@ -2239,6 +2279,8 @@ class AudioPlayerService extends ChangeNotifier {
   /// upcoming track with a fresh ranked batch. Returns the new picks, or an
   /// empty list when nothing could be built (offline / no playable match).
   Future<List<QuickPick>> rethinkUpcoming({int count = 10}) async {
+    // Rethink builds a music continuation: never inject it into a podcast queue.
+    if (_queueOrigin == 'podcast') return const [];
     final cur = _currentSong;
     if (cur == null) return const [];
     final gen = _playGen;
@@ -2325,6 +2367,14 @@ class AudioPlayerService extends ChangeNotifier {
     // is working.
     _globalAdvanceFailures = 0;
     _startTracking(song);
+    // Podcast taps are recorded here at commit, so failed loads are excluded
+    // while creator plays and queue advances are included. Storage collapses
+    // adjacent repeats.
+    if (song.isPodcast) {
+      unawaited(_storage
+          .addToRecentlyPlayed(song)
+          .then((_) {}, onError: (Object _) {}));
+    }
     // Real playback started: any offline pause is obsolete.
     if (_pausedForOffline) {
       _pausedForOffline = false;
@@ -2430,6 +2480,7 @@ class AudioPlayerService extends ChangeNotifier {
       final i = _currentIndex + step;
       if (i >= _queue.length) break;
       final s = _queue[i];
+      if (!canPrefetch(s)) continue;
       if (_prefetchedSongIds.contains(s.id)) {
         count++;
         continue;
@@ -2884,12 +2935,15 @@ class AudioPlayerService extends ChangeNotifier {
       }
     }
     // (c) Nothing ahead playable (queue end or degraded). Before silencing
-    // the app, replay any cached track (wrapping to earlier ones) so music
-    // keeps going while the resolver/network recovers. Silence is the worst
-    // outcome; a repeat is recoverable by the user. Pause only when nothing
-    // at all is cached.
-    final fallback = await _findCachedIndex(base, song.id, wrap: true);
-    if (stale()) return false;
+    // the app, music replays any cached track (wrapping to earlier ones) so
+    // it keeps going while the resolver/network recovers; podcast queues
+    // never auto-wrap. Silence is the worst outcome; a repeat is recoverable
+    // by the user. Pause only when nothing at all is cached.
+    int? fallback;
+    if (allowsOfflineWrap(_queueOrigin)) {
+      fallback = await _findCachedIndex(base, song.id, wrap: true);
+      if (stale()) return false;
+    }
     if (fallback != null) {
       final target = _queue[fallback];
       revertPending();
@@ -3056,7 +3110,171 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
-  Future<void> _playFile(String path, Song song, bool Function() stale, int gen,
+  // Sanitized podcast diagnostics: fixed stage labels and exception types
+  // only. Never log URLs, query strings, headers or tokens.
+  void _podcastDiag(String stage) {
+    debugPrint('AudioService podcast=$stage');
+  }
+
+  /// Classifies an exhausted resolve: transient/network failures retry or
+  /// pause for offline; permanent ones revert and fail the load.
+  Future<bool> _failResolve(Song song, int gen, PlaybackReport report,
+      void Function() revertPending) async {
+    // Nothing resolved at all: fail fast here instead of running a
+    // second doomed resolve inside the download step. Transient means a
+    // network/DNS/connection problem (regardless of the provider's scope
+    // tag, which can be unreliable): the SAME song must be retried, not
+    // cascaded past. Check both the scope field AND the detail string so
+    // a DNS/socket failure that got mislabelled song-scoped still counts
+    // as transient (otherwise the advance burns through the whole queue
+    // in milliseconds, hammering the resolver).
+    _lastLoadWasTransient = report.attempts.isEmpty ||
+        report.attempts.any((a) => a.scope != FailureScope.song) ||
+        report.attempts.any((a) {
+          final d = a.detail.toLowerCase();
+          return d.contains('socket') ||
+              d.contains('dns') ||
+              d.contains('host lookup') ||
+              d.contains('unreachable') ||
+              d.contains('connection') ||
+              d.contains('timeout') ||
+              d.contains('connectivity');
+        });
+    // If the failure looks like a network error, treat as offline
+    // so skip/pause logic kicks in instead of silently stopping.
+    final isNetworkFail = report.attempts.any((a) {
+      final d = a.detail.toLowerCase();
+      return d.contains('socket') ||
+          d.contains('dns') ||
+          d.contains('host lookup') ||
+          d.contains('unreachable') ||
+          d.contains('connection') ||
+          d.contains('timeout') ||
+          d.contains('connectivity');
+    });
+    // Report the last attempt, not the first: the toast must show the
+    // final fallback's error rather than an earlier provider's miss.
+    // A network miss gets a human message: the raw chain is cut at 140
+    // chars anyway and names no host the user can act on.
+    _noteFailure(isNetworkFail
+        ? 'Network timeout — check your connection'
+        : (report.attempts.isNotEmpty
+            ? report.attempts.last.detail
+            : 'no playable source found'));
+    if (isNetworkFail) {
+      _recordOfflineGate(song);
+      final base = _pendingIndex ?? _currentIndex;
+      return await _skipOrWaitOffline(song, gen, base, revertPending);
+    }
+    revertPending();
+    _isLoading = false;
+    notifyListeners();
+    _scheduleBackgroundRetry();
+    return false;
+  }
+
+  /// Streams a podcast episode: HLS audio playlist from the shared video
+  /// lookup, else the existing progressive audio source. Never downloads.
+  Future<bool> _playPodcastStream(Song song, bool Function() stale, int gen,
+      PlaybackReport report, {bool forceReload = false}) async {
+    String? hlsUrl;
+    try {
+      // Joins the lookup _precheckVideo already started (shared map).
+      final lookup = await videoLookup(song).timeout(videoSourceTimeout);
+      if (stale()) return false;
+      final master = lookup.source?.url;
+      if (master != null && master.isNotEmpty) {
+        hlsUrl = await _youTube
+            .podcastHlsUrl(master)
+            .timeout(const Duration(seconds: 15));
+      } else {
+        _podcastDiag(lookup.failed ? 'lookup-failed' : 'lookup-none');
+      }
+    } catch (e) {
+      if (stale()) return false;
+      _podcastDiag('lookup-error:${e.runtimeType}');
+    }
+    if (stale()) return false;
+    final hlsUri = hlsUrl == null ? null : Uri.tryParse(hlsUrl);
+    if (hlsUri != null && hlsUri.scheme == 'https') {
+      _loadStage = 'setSource';
+      try {
+        await _playFile(
+          HlsAudioSource(hlsUri,
+              headers: videoHeaders, tag: mediaTagFor(song)),
+          song,
+          stale,
+          gen,
+          forceReload: forceReload,
+        );
+        if (stale()) return false;
+        return true;
+      } catch (e) {
+        if (stale()) return false;
+        _podcastDiag('hls-play-error:${e.runtimeType}');
+        report.add(ResolveFailure(
+          provider: _youTube.provider,
+          stage: ResolveStage.playback,
+          detail: 'podcast hls playback failed: ${e.runtimeType}',
+          retryable: true,
+        ));
+      }
+    } else if (hlsUrl != null) {
+      _podcastDiag('hls-url-rejected');
+    }
+
+    // Fallback: resolve existing progressive audio source and stream it.
+    _loadStage = 'resolve';
+    MediaSource? source;
+    try {
+      source = await _strategy
+          .resolveFirstValid(song, report)
+          .timeout(const Duration(seconds: 75));
+    } on TimeoutException catch (e) {
+      report.add(ResolveFailure(
+        provider: null,
+        stage: ResolveStage.resolution,
+        detail: 'resolve exceeded 75s: $e',
+        retryable: true,
+      ));
+    }
+    if (stale()) return false;
+    if (source == null) {
+      _podcastDiag('fallback-none');
+      return false;
+    }
+    final sourceUri = Uri.tryParse(source.url);
+    if (sourceUri == null || sourceUri.scheme != 'https') {
+      _podcastDiag('fallback-rejected');
+      return false;
+    }
+    _loadStage = 'setSource';
+    try {
+      await _playFile(
+        ProgressiveAudioSource(sourceUri,
+            headers: videoHeaders, tag: mediaTagFor(song)),
+        song,
+        stale,
+        gen,
+        forceReload: forceReload,
+      );
+      if (stale()) return false;
+      return true;
+    } catch (e) {
+      if (stale()) return false;
+      _podcastDiag('fallback-play-error:${e.runtimeType}');
+      report.add(ResolveFailure(
+        provider: source.provider,
+        stage: ResolveStage.playback,
+        detail: 'podcast stream playback failed: ${e.runtimeType}',
+        retryable: true,
+      ));
+      return false;
+    }
+  }
+
+  Future<void> _playFile(
+      AudioSource source, Song song, bool Function() stale, int gen,
       {bool forceReload = false}) async {
     // If the SAME song is already playing past 5 s, absorb this load.
     if (absorbsLoad(
@@ -3074,7 +3292,7 @@ class AudioPlayerService extends ChangeNotifier {
     _lastNotifiedSecond = -1;
     try {
       await _player
-          .setAudioSource(AudioSource.file(path, tag: mediaTagFor(song)))
+          .setAudioSource(source)
           .timeout(const Duration(seconds: 30));
       _loadStage = 'setSource';
     } catch (e) {
@@ -3451,7 +3669,10 @@ class AudioPlayerService extends ChangeNotifier {
         // Failed after retries: fall through to the normal advance.
       }
       int? nextIndex;
-      if (_shuffle && _queue.length > 1 && _queueOrigin != 'search') {
+      if (_shuffle &&
+          _queue.length > 1 &&
+          _queueOrigin != 'search' &&
+          _queueOrigin != 'podcast') {
         // Random track other than the current one.
         do {
           nextIndex = _random.nextInt(_queue.length);
@@ -3484,11 +3705,13 @@ class AudioPlayerService extends ChangeNotifier {
         return false;
       }
       // End of queue with no repeat-all: online, the queue-end policy
-      // below grows autoplay content. Offline it cannot fetch anything,
-      // so playback would stop dead at the end of the queue. Wrap to the
-      // first cached song instead (infinite offline loop). Online path
-      // and loop settings are untouched.
-      if (_loopMode != LoopMode.all && await _hasConnectivity() == false) {
+      // below grows autoplay content (podcast queues just stop). Offline it
+      // cannot fetch anything, so music wraps to the first cached song
+      // instead (infinite offline loop); podcasts never auto-wrap. Online
+      // path and explicit repeat settings are untouched.
+      if (_loopMode != LoopMode.all &&
+          allowsOfflineWrap(_queueOrigin) &&
+          await _hasConnectivity() == false) {
         final wrapIdx = await _findCachedIndex(-1, '', wrap: false);
         if (wrapIdx != null) {
           final wrapTarget = _queue[wrapIdx];
@@ -3507,11 +3730,12 @@ class AudioPlayerService extends ChangeNotifier {
     }
   }
 
-  /// Queue-end policy: with autoplay on, every origin grows the same
-  /// personalized continuation (radio-first, then taste rails). With it off,
-  /// playback simply ends.
+  /// Queue-end policy: with autoplay on, music origins grow the same
+  /// personalized continuation (radio-first, then taste rails). With it off
+  /// or for podcast queues, playback simply ends.
   Future<bool> _playQueueEnd() async {
-    if (!_autoplayOnEnd) {
+    // Podcast queues simply end; they never grow into music continuation.
+    if (!_autoplayOnEnd || _queueOrigin == 'podcast') {
       _isLoading = false;
       notifyListeners();
       return false;
@@ -3834,6 +4058,7 @@ class AudioPlayerService extends ChangeNotifier {
   /// one. Synchronous and cheap, so the list is the right length the instant a
   /// song starts instead of a few seconds later.
   void _fillFromReserve() {
+    if (_queueOrigin == 'podcast') return;
     _resyncIndex();
     var need = upNextDeficit(_queue.length, _currentIndex);
     if (need <= 0 || _reserve.isEmpty) return;
@@ -3860,11 +4085,14 @@ class AudioPlayerService extends ChangeNotifier {
   /// Keeps the queue's tail at exactly [upNextCount] songs.
   ///
   /// Called from [_commitSong], so every way a song can start (completion,
-  /// skip, tap) leaves the up-next list the same length it was. The reserve is
-  /// drained first (instant), then refilled in the background from the
-  /// recommender, then from the library when that comes back empty.
+  /// skip, tap) leaves the up-next list the same length it was — except
+  /// podcast queues, which keep their explicit episode list untouched. The
+  /// reserve is drained first (instant), then refilled in the background from
+  /// the recommender, then from the library when that comes back empty.
   Future<void> _topUpUpNext() async {
     if (!_autoplayOnEnd) return;
+    // Podcast queues are explicit episode lists: never mix in music tail rows.
+    if (_queueOrigin == 'podcast') return;
     _fillFromReserve();
     if (!_topUp.begin()) return; // running: end() sees the pending pass
     final gen = _playGen;
@@ -4268,6 +4496,8 @@ class AudioPlayerService extends ChangeNotifier {
 
   Future<bool> downloadCurrentSongForSong(Song song,
       {bool addToDownloadedPlaylist = true}) async {
+    // Podcast episodes stream only; never pull a whole episode into cache.
+    if (song.isPodcast) return false;
     unawaited(LyricsService.saveForDownload(song));
     try {
       // If already cached, just record it â€” no network, no playback glitch.

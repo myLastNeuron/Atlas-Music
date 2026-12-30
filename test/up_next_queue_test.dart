@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:atlas_music/models/song.dart';
 import 'package:atlas_music/services/audio_service.dart';
+import 'package:atlas_music/services/song_filter.dart';
 
 /// A YouTube-shaped track: videoId equals id, which is what broke the dedupe.
 Song _yt(String id) => Song(
@@ -96,6 +97,104 @@ void main() {
       final gate = TopUpCoalescer();
       gate.begin();
       expect(gate.end(), isFalse);
+    });
+  });
+
+  group('playSong queue selection', () {
+    Song longSong(String id, {bool isPodcast = false}) => Song(
+          id: id,
+          title: 'Episode $id',
+          artist: 'Artist',
+          thumbnailUrl: '',
+          duration: const Duration(minutes: 90),
+          videoId: id,
+          isPodcast: isPodcast,
+        );
+
+    test('podcast origin preserves a >7 min queue intact', () {
+      final episode = longSong('ep1', isPodcast: true);
+      final queue = [episode, longSong('ep2', isPodcast: true)];
+      final picked = AudioPlayerService.selectQueue(
+        song: episode,
+        queue: queue,
+        filtered: SongFilter.apply(queue),
+        queueOrigin: 'podcast',
+      );
+      expect(picked.queue.map((s) => s.id), ['ep1', 'ep2']);
+      expect(picked.index, 0);
+      expect(picked.origin, 'podcast');
+    });
+
+    test('tapped podcast from a mixed default queue plays solo as podcast', () {
+      final episode = longSong('ep', isPodcast: true);
+      final queue = [_yt('a'), episode, _yt('b')];
+      final picked = AudioPlayerService.selectQueue(
+        song: episode,
+        queue: queue,
+        filtered: SongFilter.apply(queue),
+        queueOrigin: null,
+      );
+      expect(picked.queue.map((s) => s.id), ['ep'],
+          reason: 'unrelated liked/recent music must not surround the episode');
+      expect(picked.index, 0);
+      expect(picked.origin, 'podcast',
+          reason: 'solo episode must not grow a music continuation');
+    });
+
+    test('default origin filters >7 min songs and keeps tapped song in place',
+        () {
+      final long = longSong('long');
+      final queue = [_yt('a'), long, _yt('b')];
+      final picked = AudioPlayerService.selectQueue(
+        song: long,
+        queue: queue,
+        filtered: SongFilter.apply(queue),
+        queueOrigin: 'default',
+      );
+      expect(picked.queue.map((s) => s.id), ['a', 'long', 'b']);
+      expect(picked.index, 1);
+      expect(picked.origin, 'default');
+    });
+
+    test('explicit playlist origin still bypasses the music filter', () {
+      final long = longSong('long');
+      final queue = [long, _yt('a')];
+      final picked = AudioPlayerService.selectQueue(
+        song: long,
+        queue: queue,
+        filtered: SongFilter.apply(queue),
+        queueOrigin: 'playlist',
+      );
+      expect(SongFilter.apply(queue).map((s) => s.id), ['a']);
+      expect(picked.queue.map((s) => s.id), ['long', 'a']);
+      expect(picked.index, 0);
+      expect(picked.origin, 'playlist');
+    });
+  });
+
+  group('offline wrap policy', () {
+    test('podcast queues never auto-wrap at the end or offline', () {
+      expect(AudioPlayerService.allowsOfflineWrap('podcast'), isFalse);
+      expect(AudioPlayerService.allowsOfflineWrap('default'), isTrue);
+      expect(AudioPlayerService.allowsOfflineWrap('playlist'), isTrue);
+    });
+  });
+
+  group('prefetch policy', () {
+    test('podcast episodes are never speculatively prefetched', () {
+      final episode = Song(
+        id: 'ep',
+        title: 'Episode',
+        artist: 'Creator',
+        thumbnailUrl: '',
+        duration: const Duration(minutes: 90),
+        isPodcast: true,
+      );
+      expect(AudioPlayerService.canPrefetch(episode), isFalse);
+    });
+
+    test('normal songs stay prefetchable', () {
+      expect(AudioPlayerService.canPrefetch(_yt('a')), isTrue);
     });
   });
 

@@ -4,7 +4,7 @@ import 'package:atlas_music/services/song_filter.dart';
 import 'package:atlas_music/services/user_prefs.dart';
 
 Song _s(String title, String artist, int sec,
-        {String channel = '', String id = ''}) =>
+        {String channel = '', String id = '', bool podcast = false}) =>
     Song(
       id: id.isEmpty ? '$title$artist' : id,
       title: title,
@@ -12,6 +12,7 @@ Song _s(String title, String artist, int sec,
       thumbnailUrl: '',
       duration: Duration(seconds: sec),
       channel: channel,
+      isPodcast: podcast,
     );
 
 void main() {
@@ -183,6 +184,52 @@ void main() {
         _s('Some Song', 'Artist', 200, channel: 'Artist - Topic', id: 'ok'),
       ]);
       expect(out.map((s) => s.id), ['ok']);
+    });
+  });
+
+  group('podcast lane', () {
+    test('keeps a 90-min episode including podcast-worded titles', () {
+      final out = SongFilter.applyPodcasts([
+        _s('Episode 42: The Long Conversation', 'Host', 90 * 60,
+            id: 'long', podcast: true),
+        _s('The Daily Podcast', 'Host', 30 * 60, id: 'podword', podcast: true),
+        _s('Short Episode', 'Host', 120, id: 'short', podcast: true),
+      ]);
+      expect(out.map((s) => s.id), ['long', 'podword', 'short']);
+    });
+
+    test('drops zero duration, livestream titles, untagged, wrong language',
+        () {
+      final out = SongFilter.applyPodcasts(
+        [
+          _s('Good Episode', 'Host', 1800, id: 'ok', podcast: true),
+          _s('No Duration', 'Host', 0, id: 'zero', podcast: true),
+          _s('Live Stream Special', 'Host', 3600, id: 'live', podcast: true),
+          _s('3 Hours of Talk', 'Host', 10800, id: 'hours', podcast: true),
+          _s('Full Album', 'Host', 3600, id: 'album', podcast: true),
+          _s('Not Tagged', 'Host', 1800, id: 'untagged'),
+          _s('हिन्दी पॉडकास्ट', 'Host', 1800, id: 'hindi', podcast: true),
+        ],
+        language: MusicLanguage.english,
+      );
+      expect(out.map((s) => s.id), ['ok']);
+      expect(
+        SongFilter.applyPodcasts(
+          [_s('हिन्दी पॉडकास्ट', 'Host', 1800, id: 'hindi', podcast: true)],
+          language: MusicLanguage.hindi,
+        ).map((s) => s.id),
+        ['hindi'],
+      );
+    });
+
+    test('music filters reject a short tagged podcast episode', () {
+      final song = _s('Daily Chat', 'Host', 200, id: 'ep', podcast: true);
+      expect(
+          SongFilter.apply([song, _s('Track', 'A', 200, id: 'm')])
+              .map((s) => s.id),
+          ['m']);
+      expect(SongFilter.applyDiscovery([song]).map((s) => s.id), isEmpty);
+      expect(SongFilter.applySearch([song]).map((s) => s.id), isEmpty);
     });
   });
 }

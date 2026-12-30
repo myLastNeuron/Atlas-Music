@@ -13,6 +13,7 @@ import 'onboarding_screen.dart';
 import 'onboarding_preferences.dart';
 import '../screens/home_screen.dart';
 import '../screens/search_screen.dart';
+import '../screens/podcasts_screen.dart';
 import '../screens/library_screen.dart';
 import '../screens/profile_screen.dart';
 import '../widgets/mini_player.dart';
@@ -218,9 +219,13 @@ class MainNavigation extends StatefulWidget {
 
 class _MainNavigationState extends State<MainNavigation>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  static const int _podcastsTab = 2;
   int _index = 0;
   List<Widget>? _screens;
   String? _screensName;
+  // IndexedStack mounts every child, so Podcasts is built on first visit to
+  // keep its offstage boot fetch from running before the tab is opened.
+  bool _podcastsOpened = false;
 
   // One controller drives a cross-fade of the active screen on tab change.
   // It lives in the State (not keyed to the index), so IndexedStack keeps
@@ -252,7 +257,13 @@ class _MainNavigationState extends State<MainNavigation>
 
   void _selectTab(int i) {
     if (i == _index) return;
-    setState(() => _index = i);
+    setState(() {
+      _index = i;
+      if (i == _podcastsTab && !_podcastsOpened) {
+        _podcastsOpened = true;
+        _screens = null;
+      }
+    });
     if (AppMotion.reduced(context)) {
       _tabTransition.value = 1.0;
     } else {
@@ -285,6 +296,10 @@ class _MainNavigationState extends State<MainNavigation>
     return _screens = [
       FadeSlideIn(child: HomeScreen(userName: widget.userName)),
       const FadeSlideIn(child: SearchScreen()),
+      if (_podcastsOpened)
+        const FadeSlideIn(child: PodcastsScreen())
+      else
+        const SizedBox.shrink(),
       const FadeSlideIn(child: LibraryScreen()),
       FadeSlideIn(child: ProfileScreen(userName: widget.userName)),
     ];

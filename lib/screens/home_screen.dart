@@ -141,6 +141,7 @@ List<Song> filterRecommendedSongs(List<Song> songs,
       return false;
     }
     // GLOBAL rules: 00:45–07:00 window + strict selected language.
+    if (s.isPodcast) return false;
     if (!SongFilter.inDurationWindow(s)) return false;
     if (SongFilter.isMusicVideo(s)) return false;
     if (!SongFilter.matchesLanguage(s, language)) return false;
@@ -225,6 +226,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _avatarUrl;
   bool _hasHistory = false;
 
+  AudioPlayerService? _audio;
   VoidCallback? _playbackListener;
 
   @override
@@ -237,9 +239,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _listenToPlayback() {
+    final audio = context.read<AudioPlayerService>();
+    _audio = audio;
     _playbackListener = () {
       if (!mounted) return;
-      final svc = context.read<AudioPlayerService>();
+      final svc = audio;
       final cur = svc.currentSong;
       // One record per song, on song change only. Position ticks fire
       // every second while playing — recording on every tick rewrote
@@ -256,7 +260,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
     };
-    context.read<AudioPlayerService>().addListener(_playbackListener!);
+    audio.addListener(_playbackListener!);
   }
 
   Future<void> _refreshRecent() async {
@@ -370,6 +374,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       final liked = await _storage.getLikedSongs();
       final searchHistory = await _storage.getSearchHistory();
+      // Podcast episodes are history, never a music-recommendation seed.
+      final recentMusic = recent.where((s) => !s.isPodcast).toList();
+      final likedMusic = liked.where((s) => !s.isPodcast).toList();
 
       for (final artist in _selectedArtists) {
         addQuery('$artist songs');
@@ -377,13 +384,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       for (final artist in topArtists.take(5)) {
         addQuery('$artist songs');
       }
-      for (final song in recent.take(6)) {
+      for (final song in recentMusic.take(6)) {
         if (song.artist.trim().isNotEmpty &&
             song.artist.toLowerCase() != 'unknown') {
           addQuery('${song.artist} songs');
         }
       }
-      for (final song in liked.take(4)) {
+      for (final song in likedMusic.take(4)) {
         if (song.artist.trim().isNotEmpty &&
             song.artist.toLowerCase() != 'unknown') {
           addQuery('${song.artist} songs');
@@ -396,8 +403,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         addQuery(query);
       }
 
-      final tasteArtists =
-          _tasteArtistsOf(_selectedArtists, topArtists, recent, liked);
+      final tasteArtists = _tasteArtistsOf(
+          _selectedArtists, topArtists, recentMusic, likedMusic);
       String? canonicalArtistFor(String query) =>
           _canonicalArtistFor(query, tasteArtists);
 
@@ -428,12 +435,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       // personal-signal gate and the per-artist cap. Never trending/global.
       List<QuickPick> rankFor(int perArtist, bool personal) =>
           QuickPicksEngine.rank(
-            recent: recent.take(5).toList(),
+            recent: recentMusic.take(5).toList(),
             candidates: candidates,
             stats: stats,
             notInterested: notInterested,
             topArtists: topArtists,
-            likedIds: liked.map((song) => song.id).toSet(),
+            likedIds: likedMusic.map((song) => song.id).toSet(),
             queueIds: queueIds,
             userLanguage: _selectedLanguage,
             selectedArtists: _selectedArtists.toList(),
@@ -477,7 +484,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _qpLoading = true;
     try {
       final audio = context.read<AudioPlayerService>();
-      final seed = audio.currentSong;
+      final current = audio.currentSong;
+      final seed = current != null && !current.isPodcast ? current : null;
       final rawRecent = await _storage.getRecentlyPlayed();
       final recent = SongFilter.apply(rawRecent, language: _selectedLanguage);
       final effectiveSeed = seed ?? (recent.isNotEmpty ? recent.first : null);
@@ -485,6 +493,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final topArtists = await _storage.getTopArtists(limit: 10);
 
       final liked = await _storage.getLikedSongs();
+      final likedMusic = liked.where((s) => !s.isPodcast).toList();
       final notInterested = await _storage.getNotInterested();
       final searches = await _storage.getSearchHistory();
       final queueIds = audio.queue
@@ -528,7 +537,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       for (final artist in _selectedArtists.take(3)) {
         addQuery('$artist songs');
       }
-      for (final song in liked.take(4)) {
+      for (final song in likedMusic.take(4)) {
         if (song.artist.trim().isNotEmpty &&
             song.artist.toLowerCase() != 'unknown') {
           addQuery('${song.artist} songs');
@@ -548,7 +557,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
 
       final tasteArtists =
-          _tasteArtistsOf(_selectedArtists, topArtists, recent, liked);
+          _tasteArtistsOf(_selectedArtists, topArtists, recent, likedMusic);
       String? canonicalArtistFor(String query) =>
           _canonicalArtistFor(query, tasteArtists);
 
@@ -623,7 +632,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         notInterested: notInterested,
         sourceScores: sourceScores,
         topArtists: topArtists,
-        likedIds: liked.map((s) => s.id).toSet(),
+        likedIds: likedMusic.map((s) => s.id).toSet(),
         queueIds: queueIds,
         userLanguage: lang,
         selectedArtists: _selectedArtists.toList(),
@@ -1114,8 +1123,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     userAvatarVersion.removeListener(_onAvatarChanged);
-    if (_playbackListener != null) {
-      context.read<AudioPlayerService>().removeListener(_playbackListener!);
+    final audio = _audio;
+    if (audio != null && _playbackListener != null) {
+      audio.removeListener(_playbackListener!);
     }
     _yt.dispose();
     super.dispose();

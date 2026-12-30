@@ -458,7 +458,8 @@ class StorageService extends ChangeNotifier {
       stats[song.id] = entry;
       await _saveStats(stats);
 
-      if (song.artist.isNotEmpty) {
+      // Episodes stay in stats/history but never seed music query rails.
+      if (!song.isPodcast && song.artist.isNotEmpty) {
         final artists = await _getTopArtists();
         artists[song.artist] = (artists[song.artist] ?? 0) + 1;
         await _saveTopArtists(artists);

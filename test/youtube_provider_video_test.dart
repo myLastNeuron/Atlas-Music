@@ -114,6 +114,48 @@ void main() {
     });
   });
 
+  group('pickPodcastHlsUrl', () {
+    test('prefers the DEFAULT=YES audio rendition regardless of order', () {
+      const master = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Low",URI="https://cdn.example/low.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES,URI="https://cdn.example/main.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.640028,mp4a.40.2"
+video.m3u8
+''';
+      expect(YouTubeProvider.pickPodcastHlsUrl(hlsUrl, master),
+          'https://cdn.example/main.m3u8');
+    });
+
+    test('resolves a relative audio URI to HTTPS', () {
+      const master = '''
+#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="Main",DEFAULT=YES,URI="audio/index.m3u8"
+''';
+      expect(
+        YouTubeProvider.pickPodcastHlsUrl(
+            'https://example.com/hls/master.m3u8', master),
+        'https://example.com/hls/audio/index.m3u8',
+      );
+    });
+
+    test('never returns a video-only variant but takes an audio-only one', () {
+      const videoOnly = '''
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.640028"
+video.m3u8
+''';
+      expect(YouTubeProvider.pickPodcastHlsUrl(hlsUrl, videoOnly), isNull);
+      const audioOnly = '''
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"
+audio.m3u8
+''';
+      expect(YouTubeProvider.pickPodcastHlsUrl(hlsUrl, audioOnly),
+          startsWith('https://manifest.googlevideo.com/'));
+    });
+  });
+
   group('chooseVideoSource', () {
     test('a real own video wins and is cached', () {
       final pick = YouTubeProvider.chooseVideoSource(

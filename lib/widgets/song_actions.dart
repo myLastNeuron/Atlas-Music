@@ -473,7 +473,7 @@ class _SongActionsCardState extends State<_SongActionsCard> {
               _toggleLike,
             ),
             _tile(Icons.block, 'Not interested', _notInterested),
-            if (!_downloaded)
+            if (!_downloaded && !widget.song.isPodcast)
               _tile(Icons.download_outlined, 'Download', _download),
             if (widget.onRemoveFromPlaylist != null)
               // A downloaded track leaves the app with its local file, so the

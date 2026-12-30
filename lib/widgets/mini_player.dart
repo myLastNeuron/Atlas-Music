@@ -9,6 +9,7 @@ import '../services/video_handoff.dart';
 import '../theme/app_theme.dart';
 import 'app_transitions.dart';
 import 'artwork.dart';
+import 'friendly_error.dart';
 import '../screens/player_screen.dart';
 import 'liquid_background.dart';
 import 'song_actions.dart';
@@ -82,15 +83,13 @@ class _MiniPlayerState extends State<MiniPlayer> {
   }
 
   Future<void> _skip(BuildContext context, AudioPlayerService audio,
-      Future<bool> Function() action) async {
+      Future<bool> Function() action, bool podcast) async {
     final ok = await action();
     if (!ok && context.mounted) {
-      final reason = audio.lastFailure;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(reason == null
-              ? 'Could not play that song'
-              : 'Could not play: $reason'),
+          content: Text(playbackErrorMessage(audio.lastFailure,
+              podcast: podcast)),
           duration: const Duration(seconds: 4),
         ),
       );
@@ -360,7 +359,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
                       size: 24, color: AppColors.inkSoft),
                   onPressed: loading
                       ? null
-                      : () => _skip(context, audio, audio.playPrevious),
+                      : () => _skip(
+                          context, audio, audio.playPrevious, song.isPodcast),
                 ),
               ),
               Container(
@@ -420,8 +420,8 @@ class _MiniPlayerState extends State<MiniPlayer> {
                       Icon(Icons.skip_next, size: 24, color: AppColors.inkSoft),
                   onPressed: loading
                       ? null
-                      : () =>
-                          _skip(context, audio, () => audio.playNext(0, true)),
+                      : () => _skip(context, audio,
+                          () => audio.playNext(0, true), song.isPodcast),
                 ),
               ),
             ],

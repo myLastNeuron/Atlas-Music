@@ -58,6 +58,19 @@ class SongFilter {
     caseSensitive: false,
   );
 
+  /// Podcast lane noise: livestreams and long-form uploads. Deliberately
+  /// does not reuse [_longFormTitle] because that rejects `podcast`.
+  static final RegExp _podcastRejectTitle = RegExp(
+    r'\blivestream\b|'
+    r'\blive\s+stream\b|'
+    r'\b\d+\s*hours?\b|'
+    r'\bfull\s+album\b|'
+    r'\bnon[-\s]?stop\b|'
+    r'\bjukebox\b|'
+    r'\bcompilation\b',
+    caseSensitive: false,
+  );
+
   /// Music-video uploads are distinct from audio/song catalogue entries.
   /// Keep this check separate from duration because a music video can have
   /// an otherwise normal song length.
@@ -82,12 +95,25 @@ class SongFilter {
   /// Both global rules at once. Order is preserved; input never mutated.
   static List<Song> apply(List<Song> songs,
       {MusicLanguage language = MusicLanguage.all}) {
-    return songs
-        .where((s) =>
-            inDurationWindow(s) &&
-            !isMusicVideo(s) &&
-            matchesLanguage(s, language))
-        .toList();
+    return songs.where((s) {
+      if (s.isPodcast) return false;
+      return inDurationWindow(s) &&
+          !isMusicVideo(s) &&
+          matchesLanguage(s, language);
+    }).toList();
+  }
+
+  /// Podcast lane: tagged episodes only, known duration (drops livestreams)
+  /// and no livestream/long-form title noise. No duration window; language
+  /// uses the same strict gate as music.
+  static List<Song> applyPodcasts(List<Song> songs,
+      {MusicLanguage language = MusicLanguage.all}) {
+    return songs.where((s) {
+      if (!s.isPodcast) return false;
+      if (s.duration.inSeconds <= 0) return false;
+      if (_podcastRejectTitle.hasMatch(s.title)) return false;
+      return matchesLanguage(s, language);
+    }).toList();
   }
 
   /// Strict gate for DISCOVERY surfaces (search, autoplay, radio, seeds,
@@ -100,6 +126,7 @@ class SongFilter {
   static List<Song> applyDiscovery(List<Song> songs,
       {MusicLanguage language = MusicLanguage.all}) {
     return songs.where((s) {
+      if (s.isPodcast) return false;
       if (s.duration.inSeconds <= 0) return false; // unverifiable
       return inDurationWindow(s) &&
           !isMusicVideo(s) &&
@@ -152,6 +179,7 @@ class SongFilter {
   /// and enforces the duration window with a known length.
   static List<Song> applySearch(List<Song> songs) {
     return songs.where((s) {
+      if (s.isPodcast) return false;
       if (s.duration.inSeconds <= 0) return false; // livestreams/mixes
       if (!inDurationWindow(s)) return false;
       if (isLongForm(s)) return false;

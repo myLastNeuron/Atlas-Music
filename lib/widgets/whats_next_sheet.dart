@@ -95,6 +95,7 @@ class _WhatsNextSheetState extends State<WhatsNextSheet> {
   @override
   Widget build(BuildContext context) {
     final current = widget.audio.currentSong;
+    final isPodcast = current?.isPodcast ?? false;
     final height = MediaQuery.of(context).size.height * 0.72;
     return SizedBox(
       height: height,
@@ -149,32 +150,33 @@ class _WhatsNextSheetState extends State<WhatsNextSheet> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('whats_next_rethink'),
-                  icon: _busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.autorenew, size: 18),
-                  label: Text(_busy ? 'Rethinking…' : 'Rethink'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.ink,
-                    side: BorderSide(color: AppColors.line),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
+            if (!isPodcast)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('whats_next_rethink'),
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.autorenew, size: 18),
+                    label: Text(_busy ? 'Rethinking…' : 'Rethink'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.ink,
+                      side: BorderSide(color: AppColors.line),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
                     ),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    onPressed: _busy || current == null ? null : _rethink,
                   ),
-                  onPressed: _busy || current == null ? null : _rethink,
                 ),
               ),
-            ),
             if (_failed)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -186,7 +188,9 @@ class _WhatsNextSheetState extends State<WhatsNextSheet> {
             Divider(color: AppColors.line, height: 1),
             Expanded(
               child: _songs.isEmpty
-                  ? (_loading ? const _FillingState() : const _EmptyState())
+                  ? (_loading
+                      ? const _FillingState()
+                      : _EmptyState(showRethink: !isPodcast))
                   : ListView.builder(
                       padding: const EdgeInsets.symmetric(vertical: 6),
                       itemCount: _songs.length,
@@ -286,7 +290,9 @@ class _FillingState extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  final bool showRethink;
+
+  const _EmptyState({this.showRethink = true});
 
   @override
   Widget build(BuildContext context) {
@@ -303,12 +309,14 @@ class _EmptyState extends StatelessWidget {
                     color: AppColors.ink,
                     fontSize: 15,
                     fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(
-              'Rethink builds a radio from the song that is playing.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.mute, fontSize: 12),
-            ),
+            if (showRethink) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Rethink builds a radio from the song that is playing.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.mute, fontSize: 12),
+              ),
+            ],
           ],
         ),
       ),

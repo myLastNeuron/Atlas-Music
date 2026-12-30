@@ -8,6 +8,9 @@ class Song {
   /// Uploader channel name (YouTube). Empty when unknown (cache,
   /// playlists). Recommendation filter trusts official channels.
   final String channel;
+  /// YouTube Music podcast episode. Music lanes reject it; the podcast
+  /// lane requires it.
+  final bool isPodcast;
 
   Song({
     required this.id,
@@ -17,6 +20,7 @@ class Song {
     required this.duration,
     this.videoId,
     this.channel = '',
+    this.isPodcast = false,
   });
 
   factory Song.fromYouTube(Map<String, dynamic> json) {
@@ -29,6 +33,7 @@ class Song {
       duration: Duration(seconds: (json['duration'] as num?)?.toInt() ?? 0),
       videoId: json['videoId'] ?? json['id'],
       channel: json['channel'] ?? '',
+      isPodcast: json['isPodcast'] == true,
     );
   }
 
@@ -41,6 +46,8 @@ class Song {
       'duration': duration.inSeconds,
       'videoId': videoId,
       'channel': channel,
+      // Omitted when false so music JSON stays byte-identical.
+      if (isPodcast) 'isPodcast': true,
     };
   }
 
@@ -61,6 +68,7 @@ class Song {
       duration: Duration(seconds: (json['duration'] as num?)?.toInt() ?? 0),
       videoId: json['videoId'],
       channel: json['channel'] ?? '',
+      isPodcast: json['isPodcast'] == true,
     );
   }
 }

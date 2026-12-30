@@ -3,7 +3,7 @@ import 'package:atlas_music/models/song.dart';
 import 'package:atlas_music/services/quick_picks.dart';
 
 Song _s(String title, String artist, int sec,
-        {String channel = '', String id = ''}) =>
+        {String channel = '', String id = '', bool podcast = false}) =>
     Song(
       id: id.isEmpty ? '$title::$artist' : id,
       title: title,
@@ -11,6 +11,7 @@ Song _s(String title, String artist, int sec,
       thumbnailUrl: '',
       duration: Duration(seconds: sec),
       channel: channel,
+      isPodcast: podcast,
     );
 
 void main() {
@@ -61,6 +62,21 @@ void main() {
       expect(picks.any((p) => p.song.id == 'long-30'), isFalse);
       expect(picks.any((p) => p.song.id == 'long-60'), isFalse);
       expect(picks.any((p) => p.song.id == 'music-video'), isFalse);
+    });
+
+    test('podcast episodes are neither candidates nor seeds', () {
+      final podcastSeed =
+          _s('Episode 12', 'Podcast Host', 200, id: 'pod-seed', podcast: true);
+      final picks = QuickPicksEngine.rank(
+        recent: [podcastSeed, seed],
+        candidates: [
+          _s('Episode 13', 'Podcast Host', 200,
+              id: 'pod-candidate', podcast: true),
+          _s('After Hours', 'The Weeknd', 200, id: 'music'),
+        ],
+      );
+      expect(picks.map((p) => p.song.id), ['music']);
+      expect(picks.single.reason, contains('Because you played'));
     });
 
     test('strict UI mode keeps only personal-signal matches', () {

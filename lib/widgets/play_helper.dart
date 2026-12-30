@@ -29,6 +29,17 @@ Future<void> playSongs(
   bool autoplayOnEnd = true,
   String? queueOrigin,
 }) async {
+  final podcast = song.isPodcast || queueOrigin == 'podcast';
+  void retry() {
+    if (!context.mounted) return;
+    playSongs(context,
+        song: song,
+        queue: queue,
+        index: index,
+        autoplayOnEnd: autoplayOnEnd,
+        queueOrigin: queueOrigin);
+  }
+
   try {
     final audio = context.read<AudioPlayerService>();
     // Tapping the song that is already loaded is a no-op: do not restart it,
@@ -55,21 +66,35 @@ Future<void> playSongs(
         !audio.isPlaying &&
         !audio.isLoading &&
         // A first-load failure reverts currentSong to null, which used to
-        // hide the only explanation the user gets ("No song playing").
-        (audio.currentSong?.id == song.id || audio.currentSong == null)) {
-      final reason = audio.lastFailure;
-      messengerOf(context).showSnackBar(
+        // hide the only explanation the user gets ("No song playing"). A
+        // failed podcast can revert to the previous track and still needs
+        // Retry, so podcasts skip the currentSong check.
+        (audio.currentSong?.id == song.id ||
+            audio.currentSong == null ||
+            podcast)) {
+      final messenger = messengerOf(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
         SnackBar(
-          content: Text(reason == null
-              ? 'Could not play that song'
-              : 'Could not play: $reason'),
-          duration: const Duration(seconds: 4),
+          persist: false,
+          content: Semantics(
+            liveRegion: true,
+            child: Text(playbackErrorMessage(audio.lastFailure,
+                podcast: podcast)),
+          ),
+          duration: const Duration(seconds: 8),
+          action: SnackBarAction(label: 'Retry', onPressed: retry),
         ),
       );
     }
   } catch (e) {
     if (context.mounted) {
-      showFriendlyError(context, title: 'Couldn\'t play this song', error: e);
+      showFriendlyError(
+        context,
+        title: podcast ? 'Couldn\'t play this episode' : 'Couldn\'t play this song',
+        error: e,
+        onRetry: retry,
+      );
     }
   }
 }
