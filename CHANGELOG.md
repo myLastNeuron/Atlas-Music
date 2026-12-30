@@ -4,405 +4,441 @@ All notable changes to Atlas Music are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+Release dates are in `YYYY-MM-DD` format. Entries in **Unreleased** are grouped
+under the date the change first landed on `main`.
+
+## [Unreleased] (since 2026-11-17)
 
 ### Added
-- **Backup and restore**: Advanced settings now has Export data, which writes
-  a `.json` into `Documents/Atlas Music`, and Import data, which restores that
-  file after showing what it will replace and when it was exported. For older
-  backups in Downloads, select the `.json` directly with Import data rather
-  than granting access to the Downloads folder. The file carries play
-  history, playlists (their songs, names, descriptions, covers and creation
-  dates — never the downloaded audio), likes, the profile name, fetched songs,
-  dismissed songs and settings. Downloads, the profile photo and Spotify
-  credentials stay on the phone. Playlist covers are kept only on a phone that
-  still has the image.
-- **First-run backup detection**: the setup name screen now scans
-  `Documents/Atlas Music` and Downloads for valid Atlas `.json` backups while
-  it is already usable. When one is found it shows the previous username,
-  export date/time, playlists, songs, likes, history and fetched-song counts,
-  with **Restore Previous Backup** and **Continue as New User** choices;
-  multiple backups can be selected. Restoring replaces the new profile and
-  applies the backup through the same validation and rollback-safe path as a
-  manual import. **Choose backup file** lets you select a `.json` even when
-  other backups are found. The startup scan itself never
-  asks for permission. On Android 10+ the scan uses MediaStore and needs no
-  broad storage access; Android 7–9 reads the public folders only when
-  storage access is already available.
-- **Find backups on device**: Advanced settings now has a dedicated **Backup &
-  Restore** section with the existing file import plus a new scan action that
-  lists up to 20 distinct backups with their usernames, dates and library
-  counts. On Android 10+ the first manual scan opens the folder picker.
-  Atlas reuses folder access when available. Use **Change folder** in setup
-  or Advanced settings to search elsewhere. On Android 7-9 the manual
-  scan requests storage access. Onboarding never asks for file access
-  automatically, and the app never asks for unrestricted file access.
+- **Backup and restore** (2026-11-20): Advanced settings now has **Export
+  data**, which saves a `.json` file to `Documents/Atlas Music`, and **Import
+  data**, which restores a backup after showing what it will replace and when
+  it was exported. For older backups in Downloads, pick the `.json` directly
+  with Import data. A backup contains play history, playlists (songs, names,
+  descriptions, covers and creation dates, but never the downloaded audio),
+  likes, the profile name, fetched songs, dismissed songs and settings.
+  Downloads, the profile photo and Spotify credentials stay on the phone.
+- **First-run backup detection** (2026-12-01): the setup name screen scans
+  `Documents/Atlas Music` and Downloads for valid Atlas backups while you can
+  still use the screen. When a backup is found, it shows the previous
+  username, export date and time, and counts for playlists, songs, likes,
+  history and fetched songs. You can choose **Restore Previous Backup**,
+  **Continue as New User**, or **Choose backup file** to pick another `.json`.
+  Restoring uses the same validation and rollback-safe path as a manual
+  import. The startup scan never asks for permission: Android 10+ uses
+  MediaStore, and Android 7–9 only reads public folders when storage access is
+  already granted.
+- **Find backups on device** (2026-12-01): Advanced settings now has a
+  **Backup & Restore** section with file import and a scan that lists up to 20
+  distinct backups with their usernames, dates and library counts. On Android
+  10+ the first manual scan opens the folder picker, and Atlas reuses that
+  folder access. Use **Change folder** in setup or Advanced settings to search
+  elsewhere. On Android 7–9 the manual scan asks for storage access. The app
+  never asks for unrestricted file access during setup.
+- **Automatic snapshots (opt-in, Beta)** (2026-12-27): Advanced settings can
+  now save a backup automatically to
+  `Documents/Atlas Music/snapshot.json`, replacing the previous snapshot.
+  Choose an interval of 6 hours, 12 hours, 24 hours (default) or 7 days.
+  Snapshots run only while the app is open; if a save is overdue when you
+  reopen Atlas, it catches up once. If the library data cannot be read, the
+  existing snapshot is preserved instead of being overwritten.
 
 ### Fixed
-- **A restored playlist knows which songs are still downloaded**: the file
-  never carries offline state, so a same-device restore showed the audio in
-  Library → Offline while the playlist counted as online-only, and deleting
-  that playlist left its files behind. The offline set is now rebuilt from the
-  phone's own downloads on import; on a new phone it stays empty, as before.
-- **A backup with no name no longer sends you back to setup**: importing a
-  file without a name cleared the profile name, and the entry screen opens on
-  onboarding when the name is empty, so a restore looked like it had wiped
-  everything. The name a phone already has is kept unless the file carries
-  one.
-- **A failed import now changes nothing**: the current library and settings
-  are read before the restore and put back if any write fails, and the error
-  says so instead of asking you to import the same file again.
-- **Restored data obeys the app's own limits**: history is capped at 50
-  entries, searches at 20 and dismissals at 400 like every other write, a
-  song listed twice in the file is kept once (a duplicate like could not be
-  un-liked in one tap), and a restored like clears the "not interested" mark
-  the same file carried — liking is explicit taste everywhere else.
-- **Import and export can no longer spin forever**: the pending picker and
-  permission answers now survive an Activity recreation (Android recreates it
-  under "Don't keep activities" and low memory) and are answered when the
-  screen goes away, so the row cannot sit on a spinner with no way back.
-- **Export says which failure it hit**: a denied storage permission on
-  Android 7-9 is reported as such instead of as "could not save the backup".
-- **Revert update now opens the release you pick instead of failing**: Android
-  refuses to install an older versionCode over the installed one, so every
-  revert attempt ended with "App not installed". Each row now opens that tag's
-  release page, where its APK can be downloaded. Going back still requires
-  uninstalling Atlas first, which erases playlists and settings (export a
-  backup first from Advanced settings).
+- **A restored playlist knows which songs are still downloaded** (2026-11-20):
+  the backup file never carries offline state, so on a same-device restore,
+  Library → Offline showed the audio while the playlist counted it as
+  online-only, and deleting the playlist left its files behind. The offline
+  set is now rebuilt from the phone's own downloads on import; on a new phone
+  it stays empty.
+- **A backup with no name no longer sends you back to setup** (2026-11-20):
+  importing a file without a name cleared the profile name, and the entry
+  screen opens onboarding when the name is empty, so a restore looked like it
+  had wiped everything. The current name is kept unless the file carries one.
+- **A failed import now changes nothing** (2026-11-20): the current library and
+  settings are saved before a restore and put back if any write fails, and the
+  error explains that instead of asking you to import the same file again.
+- **Restored data obeys the app's own limits** (2026-11-20): history is capped
+  at 50 entries, searches at 20 and dismissals at 400. A song listed twice in
+  the file is kept once, and a restored like clears the "not interested" mark
+  from the same file.
+- **Import and export can no longer spin forever** (2026-11-20): pending
+  picker and permission results now survive an Activity recreation (such as
+  "Don't keep activities" or low memory) and are answered when the screen
+  closes, so the row cannot get stuck on a spinner.
+- **Export says which error happened** (2026-11-20): a denied storage
+  permission on Android 7–9 is reported as a permission problem instead of
+  "could not save the backup".
+- **Revert update opens the release you pick** (2026-11-20): Android refuses
+  to install an older version over the installed one, so every revert attempt
+  ended with "App not installed". Each row now opens that tag's GitHub release
+  page so you can download its APK. Rolling back still requires uninstalling
+  Atlas first, which erases playlists and settings, so export a backup before
+  doing it.
+- **Video no longer disappears because a lookup failed** (2026-11-20): a
+  video lookup now tells the difference between "this song has no official
+  video" and "the lookup failed", so the Video option is not wrongly disabled.
+- **Backups with decimal song durations restore correctly** (2026-11-29): a
+  duration saved as `200.0` no longer drops the song during import. A backup
+  save is also verified to confirm the file is visible before reporting
+  success.
+- **A stalled YouTube lookup gets one retry** (2026-11-18) instead of failing
+  after 20 seconds, and a slow connection timeout hands over to the next
+  client sooner.
 
 ## [2.4.0] - 2026-11-17
 
 ### Added
 - **Full-screen video controls**: the landscape video now has a tap-to-show
-  overlay with a timeline, previous/next song and play/pause. Double-tapping
-  the left or right half seeks 10 seconds back or forward, and the controls
-  fade after three seconds while the video plays. The square video and the
-  player's own controls are unchanged.
-
-### Fixed
-- **The player runs at the screen's refresh rate, and the close no longer
-  stutters**: the app window sat on Android's default 60 Hz even on a 144 Hz
-  panel (measured: launcher 90 Hz, Atlas 60 Hz), and the mini bar and floating
-  nav kept their backdrop frosts live under every frame of the player's card
-  (9.7 ms of raster per frame at 144 Hz). The window now asks for the panel's
-  peak mode, capped by the user's own refresh-rate setting, and the mini bar
-  skips its backdrop frost while the card covers it, without overriding the
-  user's selected tint. Measured on a motorola edge 70 fusion: close raster
-  9.7 → 4.3 ms with both frosts removed. The floating nav is exposed through
-  almost the whole close, so it keeps its pass for the two 260 ms flights and
-  skips it only while the settled player page covers the bar; the close now
-  sits between those two numbers, with the mini bar's repeated pass still gone.
-- **Opening and closing the player no longer visibly changes the glass frost**:
-  the bars dropped their frost for the player's whole lifetime, but the
-  floating nav is uncovered within the first ~30 ms of the close and stayed
-  flat for the rest of the flight, then frosted again at landing. The frost now
-  switches only while the card's opaque paper (mini bar) or the settled player
-  page (nav) hides the bar, so the nav is already frosted when the card reveals
-  it and the mini bar never shows the change either. The user's tint is
-  untouched throughout.
-- **Closing the player no longer stutters in Song mode**: the cover's slow
-  breathing scale sat inside the page's repaint boundary, so every breath
-  frame re-rasterised the whole window-sized player and the shrinking card
-  dropped frames over it. The breath now repaints the cover alone. Video mode
-  was already smooth because it has no breathing cover, and a paused song
-  stopped the breath, which is why the stutter came and went.
+  overlay with a timeline, previous/next song and play/pause. Double-tap the
+  left or right half to seek 10 seconds back or forward. The controls fade
+  after three seconds while the video plays. The square video and the player's
+  own controls are unchanged.
+- **Sleep timer**: pick a preset duration or enter a custom one (1–1440
+  minutes). When the timer runs out, the current song finishes and playback
+  pauses.
+- **Cache controls**: Advanced settings shows how much space streamed songs
+  use and has a **Clear cache** action. Downloaded songs are kept.
 
 ### Changed
-- **The player grows out of the mini bar**: tapping the bar now turns the bar
-  itself into the full player. The card starts as the bar's own rectangle and
-  its edges morph into the player's — the top sweeps up, the bottom down and
-  the sides out to the window — while the corners unfurl from the bar's 22 px
-  to square. The card's surface fades in over the first third, the page behind
-  it is fully visible by four fifths, and the cover artwork flies from the
-  thumbnail into the big cover on the same curve over the same 260 ms. Closing
-  is that trip in reverse: the card collapses and
-  lands back on the bar before the route goes. The screen below stays put the
-  whole way, so the bar never dissolves under the card, and the page keeps the
-  window's size while only the card's edges move — nothing is rebuilt or
-  re-rasterised per frame. The rows that tick on their own (seek, transport,
-  video, stats) and the blocks that change when the held updates land (heart,
-  up-next) carry their own repaint boundaries, the cover art is decoded once at
-  the same size the flight and the mini bar use (a layout change rescales that
-  bitmap instead of decoding it again), and the held updates are applied on the
-  frame after the card lands — so the frame that closes the flight does no page
-  work and the card's edges meet the screen cleanly. Quicker and smoother than
-  the container transform it
-  replaces (and the 420 ms cross-fade before that, which read as a separate
-  page fading in over the player).
+- **The player grows out of the mini player**: tapping the mini bar now turns
+  the bar itself into the full player over 260 ms. The card starts as the
+  bar's rectangle, its edges sweep out to the full screen, the corners unfurl
+  from rounded to square, and the cover artwork flies from the thumbnail into
+  the big cover. Closing runs the same animation in reverse and lands back on
+  the bar before the route closes. The screen behind stays still, and only the
+  card's edges animate, so the transition does not rebuild the player every
+  frame. This replaces the earlier container transform and 420 ms cross-fade.
+
+### Fixed
+- **The player runs at the screen's refresh rate, and closing no longer
+  stutters**: the app window was stuck at Android's default 60 Hz even on
+  high-refresh screens. It now requests the panel's peak refresh rate, capped
+  by the user's refresh-rate setting. The mini bar and floating nav also skip
+  their blurred-glass layers while the player card covers them. On a motorola
+  edge 70 fusion, the measured close cost dropped from 9.7 ms to 4.3 ms with
+  both frosted layers removed.
+- **Opening and closing the player no longer visibly changes the glass
+  frost**: the frosted blur now switches only while the mini bar or the open
+  player page hides that bar, so the nav is already frosted when the card
+  reveals it and the mini bar never flashes a change. Your colour tint is
+  untouched.
+- **Closing the player no longer stutters in Song mode**: the cover's slow
+  breathing animation used to repaint the entire player window on every
+  frame. It now repaints only the cover.
+- **The song menu opens immediately**: liked and downloaded states now load
+  after the menu appears instead of delaying the tap that opened it.
+- **Lyrics translations stay aligned with the displayed lines**.
+- **Video availability is checked while a song loads**: songs with no video
+  are known before the player opens, and a pause pressed during loading is
+  respected.
 
 ## [2.3.2] - 2026-11-08
 
 ### Added
 - **Revert update**: Advanced settings now has a **Revert update** row that
-  lists every earlier APK release on GitHub and installs the one you pick.
-  Android's installer confirms the downgrade; playlists and settings stay on
-  the device.
-- **Pull to refresh**: dragging down at the top of Search results, an artist
-  page, or an artist's album list now shows a refresh indicator and reloads
-  that page's data. Home already had it. Local lists (Library, Profile,
-  History, Liked, Offline, playlist detail, Auto song fetch history) update
-  live, so they deliberately have no pull gesture.
+  lists earlier APK releases on GitHub and installs the one you pick. (Later
+  changed to open the release page, as noted under Unreleased.)
+- **Pull to refresh**: drag down at the top of Search results, an artist page,
+  or an artist's album list to show a refresh indicator and reload that page.
+  Home already had it. Local lists (Library, Profile, History, Liked, Offline,
+  playlist detail, Auto song fetch history) update live and have no pull
+  gesture.
 
 ### Changed
-- **Appearance slider**: the light/dark switch is now a three-stop slider —
+- **Appearance slider**: the light/dark switch is now a three-stop slider:
   **Light**, **Grey** (the existing dark glass look) and **Dark+**, which keeps
   the same surfaces on a pure black backdrop for OLED screens. The choice is
-  remembered, and an install from before the slider opens in Grey (or Light if
-  that is what it had chosen).
+  remembered, and an install from before the slider opens in Grey, or Light if
+  that is what it had chosen.
 
 ### Fixed
-- **Tapping the current song no longer restarts it**: playing or pausing a
-  track happened through the same tile, so it reloaded as audio and the full
-  player then switched it back to video. A tap on the song already committed
-  to the player is now a no-op — its position, paused/playing state and
-  audio/video mode stay as they are. A finished track still starts over.
-- **Pull to refresh shows it happened**: a remote reload could resolve within
-  a frame, so the indicator flashed and the pull looked like a no-op. The
-  indicator now stays up long enough to register and the rows swap for the
-  same skeleton placeholders Home shows while it loads, instead of stale
-  content sitting under a floating spinner.
-- **Video opens the official video, every time**: the Video toggle used to
-  rank leftover search rows heuristically, so a label with a name outside a
-  short list (YRF), a fan channel carrying a label word, or an artist credit
-  written with "-" instead of "and" could lose to a plausible-looking upload.
-  One policy now decides for both the catalogue and plain YouTube search:
-  YouTube's official-music-video classification, a label channel, or the
-  artist's own channel; a missing official video says so instead of playing an
-  art track or a reupload. A lookup that outlives its 15 s budget caches
-  nothing, so Retry starts clean instead of replaying the old fallback.
-- **Repeat-one no longer swallows "Play next"**: with repeat-one on, a song
-  queued from a row's menu now plays when the current track ends instead of the
-  track looping forever. The native player applies repeat-one by rewinding
-  without ever reporting completion, so the pinned song is taken at the rewind
-  itself; Video mode does the same at the video's end.
-- **Opening and closing the player repeatedly can no longer black out the app**:
-  tapping the mini bar while the full player was still closing ran "go back to
-  the player" against a route that had already left the navigator, so it popped
-  the home route too and left an empty screen. The mini bar now ignores a tap
-  during the close, and the pop guard always stops at the first route.
+- **Tapping the current song no longer restarts it**: tapping the song already
+  playing now does nothing, keeping its position, play/pause state and
+  audio/video mode. A finished track still starts over.
+- **Pull to refresh shows that it happened**: the indicator stays up long
+  enough to see, and rows swap to skeleton placeholders while loading instead
+  of leaving stale content under a floating spinner.
+- **Video opens the official video**: the Video toggle now uses one policy
+  for both the catalogue and plain YouTube search: YouTube's official
+  music-video classification, a label channel, or the artist's own channel.
+  If no official video exists, it says so instead of playing an art track or
+  reupload. A lookup that runs past its 15-second budget caches nothing, so
+  Retry starts clean.
+- **Repeat-one no longer swallows "Play next"**: a song queued from a row's
+  menu now plays when the current track ends instead of the current track
+  looping forever. Video mode behaves the same way at the video's end.
+- **Repeatedly opening and closing the player can no longer black out the
+  app**: the mini bar ignores taps while the full player is closing, and the
+  navigation guard always stops at the first route.
+
+## [2.3.1] - 2026-11-05
+
+### Fixed
+- **Better lyrics results**: Atlas now prefers timed (synced) lyrics over
+  plain text, keeps searching when the first match has no timings, and does
+  not cache a plain result as the final answer.
+- **Lyrics sheet cleanup**: instrumental sections are shown with a music
+  marker, filler lines such as `...` or `♪` are dropped, and unsynced lyrics
+  are laid out correctly.
 
 ## [2.3.0] - 2026-11-03
 
 ### Added
-- **Video, inside the player**: every song has a **Song / Video** toggle. Video
-  streams the track's real video over HLS (adaptive quality, master playlist),
-  with fullscreen, and the choice is remembered per track — pick Video once and
-  the next song stays in Video. The mini player's square shows the live video and
-  the cover flight carries that same running video into the player and back, so
-  closing the player keeps the video playing with sound. The timeline survives the
-  switch in both directions (Video opens at the song's position; Song continues
-  from it plus the time watched).
+- **Video, inside the player**: every song has a **Song / Video** toggle.
+  Video streams the track's real video over HLS with fullscreen support, and
+  the choice is remembered per track. Pick Video once and the next song stays
+  in Video. The mini player shows the live video and carries the same running
+  video into and out of the player, so closing the player keeps the video
+  playing with sound. The timeline carries across both switches: Video opens
+  at the song's position, and Song continues from there plus the time watched.
 - **Real frosted glass, without the stutter**: the nav bar, mini player and
-  sheets blur what is behind them. Panels inside the page keep the flat tint,
-  because the page colour is all that is behind them — the filter there cost a
-  repaint every frame and showed nothing.
+  sheets blur what is behind them. Panels inside a page keep the flat tint,
+  since the page colour is all that is behind them.
 
 ### Fixed
-- **Creating or renaming anything no longer crashes the app**: the text
-  controllers were disposed the moment the dialog's future returned, while the
-  field was still on screen for the exit animation — the framework's
-  `_dependents.isEmpty` assertion killed the whole UI. They now live exactly as
-  long as the dialog does (playlists, renames, imports, Spotify keys, add song).
+- **Creating or renaming anything no longer crashes the app**: text
+  controllers were disposed while the field was still on screen for the
+  dialog's exit animation, which triggered a framework assertion and killed
+  the UI. They now live as long as the dialog (playlists, renames, imports,
+  Spotify keys, add song).
 - **Video mode with no video still has working controls**: while the video
-  resolves (or when it fails) the play/pause button and the slider drive the
-  song again, instead of sitting dead while the music plays on.
-- **Leaving Video before the video appears no longer leaves the song silent**:
-  the audio is now paused only when the first frame is ready, and a song paused
-  for a video that never started is given back on the way to Song.
-- **The background video loader can't hijack a song you took back**: opening
-  the player cancels the mini player's in-flight video instead of pausing the
-  song seconds later and taking over the bar.
-- **Repeat-one works in Video mode**: the video repeats the song instead of
-  advancing the queue.
-- **Tapping the pinned *Play next* row plays it once**: it no longer replays
-  itself when it ends.
-- **Search in non-Latin languages returns the whole list**: the dedupe key kept
-  only ASCII, so every Cyrillic/Japanese/Devanagari/Arabic title collapsed into
-  one result.
-- **Profile's playlist count ignores the system downloads playlist** (Library
-  already hid it), so a first download no longer reads as "1 playlist".
-- **Tapping a song the content filter excludes plays the right next track**: it
-  was inserted at its raw queue index, which counts the dropped songs and left
+  resolves, or if it fails, play/pause and the slider control the song again.
+- **Leaving Video before the video appears no longer leaves the song
+  silent**: audio is paused only once the first video frame is ready, and a
+  song paused for a video that never started is resumed when you switch back
+  to Song.
+- **The background video loader can't hijack a song you took back**:
+  opening the player cancels the mini player's in-flight video instead of
+  pausing the song seconds later and taking over the bar.
+- **Repeat-one works in Video mode**.
+- **Tapping the pinned *Play next* row plays it once** instead of replaying it
+  when it ends.
+- **Search in non-Latin languages returns the whole list**: the dedupe key
+  kept only ASCII characters, so Cyrillic, Japanese, Devanagari and Arabic
+  titles collapsed into one result.
+- **Profile's playlist count ignores the system downloads playlist**, so the
+  first download no longer reads as "1 playlist".
+- **Tapping a song the content filter excludes plays the right next track**:
+  it was inserted at its raw queue index, which counted dropped songs and put
   the playhead past the rows before it.
 - **Listening stats credit the song you actually heard**: a skip used to be
-  recorded against the incoming track, so recommendations avoided what you play.
-- **One player at a time**: the mini bar no longer opens a second player over an
-  artist page (two videos, doubled sound); it returns to the open one.
-- **The video is the song or nothing**: a video upload that is another song, a
-  slowed/lo-fi/synthwave/remix variant, a cover, or another creator's "version"
-  is rejected instead of being shown for the track ("Kesariya (Synthwave)" and
-  "Often (Ethan Swope Version)" were both served as official videos). A found
-  video must also name the song's artist or come from a label channel.
-- **"1 song" instead of "1 songs"** in the playlist header, the Library
-  playlist rows and the add-to-playlist sheet.
-- **The cover no longer ghosts on the way to the full player**: the flight used
-  to stretch the 42 px mini thumbnail over the whole morph, so the artwork
-  arrived as a blurred, washed-out copy and only sharpened on landing. It now
-  carries the player's own cover bitmap, pre-warmed before the route opens, with
-  no fade over a placeholder — crisp and fully opaque from the first frame, both
-  directions.
-- **Leaving Video for Song gives the album art back**: switching to Song
-  disposed the video without telling the handoff, so the mini player kept
-  painting the dead video's last frame instead of the song's artwork.
+  recorded against the incoming track, so recommendations avoided songs you
+  play.
+- **One player at a time**: the mini bar no longer opens a second player over
+  an artist page (two videos and doubled sound); it returns to the open one.
+- **The video must be the same song**: an upload that is a different song, a
+  slowed/lo-fi/synthwave/remix variant, a cover or another creator's version
+  is rejected instead of being shown as the official video. A found video
+  must also name the song's artist or come from a label channel.
+- **"1 song" instead of "1 songs"** in the playlist header, Library rows and
+  the add-to-playlist sheet.
+- **The cover no longer ghosts on the way to the full player**: the cover
+  flight now carries the player's own artwork, pre-warmed before the route
+  opens, so it is sharp and opaque from the first frame in both directions.
+- **Leaving Video for Song gives the album art back**: the mini player no
+  longer keeps the dead video's last frame instead of the song artwork.
 - **The white/grey video box is gone**: closing and reopening the player in
-  Video mode used to throw (a notifier written while the widget tree was locked,
-  and a cover flight that recreated the video widget and then disposed the
-  controller the mini player was still drawing). The video now survives the
-  trip in both directions — same controller, no restart, no disposed frames.
-- **The mini player is the video in Video mode**: its square shows the live
-  video, and the cover flight now carries that running video up into the player
-  and back down on close — the same controller, so nothing restarts, pauses or
-  doubles up during the transition.
+  Video mode no longer throws or recreates the video controller; the same
+  video survives the trip in both directions.
+- **The mini player shows the live video in Video mode**, using the same
+  controller so nothing restarts, pauses or doubles during the transition.
 - **Switching modes never changes the play state**: a paused song opens its
-  video paused (first frame on screen), and a playing one keeps playing.
-- **No more artwork ghosting on the open transition**: the mini player's thumb
-  is hidden while the cover flies (it is still mounted, so it lands decoded),
-  instead of showing as a second image behind the flying cover.
-- **Paused stays paused across the mini player**: opening or closing the player
-  no longer starts playback by itself — a paused video comes back paused, and a
-  paused video hands back to a paused song.
-- **The video keeps playing when you close the player**: going back to the
-  mini player no longer hands playback back to the audio stream. The video
-  keeps running (sound included), the mini player's play/pause and progress bar
-  drive it, and reopening the player picks the same video up where it is.
-- **The Song/Video choice is remembered**: pick Video once and it stays for the
-  next track, for the trip through the mini player, and after a restart. The
-  next song keeps playing in Video instead of flipping back to Song, and when a
-  video ends the queue advances into the next song's video.
-- **Song → Video keeps the timeline too**: the video now opens at the song's
-  position instead of restarting at 0:00, so the switch no longer looks like it
-  lost the position and no longer pushes the song to its end on the way back.
-- **Video → Song keeps the timeline**: the song now continues from its position
-  plus the time watched in the video, including songs whose video is a separate
-  music video, instead of dropping that watch time.
-- **Playlist delete no longer lies**: a playlist that still holds downloads is
-  protected, and the screen now says so instead of closing as if it were gone.
-- **Changing a playlist cover shows the new image** immediately (the decoded
-  image cache is dropped), and *Remove cover* actually clears it — `copyWith`
-  could never clear a nullable field.
-- **Wrong lyrics**: the cache key now uses the whole title, so two songs by the
-  same artist no longer share one lyrics entry.
+  video paused, and a playing song keeps playing.
+- **No artwork ghosting on the open transition**: the mini player thumbnail
+  is hidden while the cover flies, so it does not show as a second image.
+- **Paused stays paused across the mini player**: opening or closing the
+  player does not start playback by itself.
+- **The video keeps playing when you close the player**: the mini player's
+  play/pause and progress bar drive the running video, and reopening the
+  player picks it up where it is.
+- **The Song/Video choice is remembered** through the mini player, the next
+  track and an app restart; when a video ends, the queue advances into the
+  next song's video.
+- **Song → Video keeps the timeline** instead of restarting at 0:00.
+- **Video → Song keeps the timeline**, continuing from the video position
+  plus the time watched, including for separate music videos.
+
+## [2.2.0] - 2026-10-25
+
+### Added
+- **Share a playlist as a QR code** (playlist menu → *Share Playlist*): the
+  code carries the playlist name and every track, and *Share QR Code* shares
+  it as an image through any app. Playlists too long for one code are split
+  into numbered parts that cycle on screen and are all included in the image.
+- **Import Atlas Music Playlist** (Library → Import): scan a shared playlist
+  QR code with the camera or read it from a saved photo, and clone the
+  playlist locally with no account, server or network. The clone is an
+  ordinary editable playlist.
+
+### Fixed
+- **Playlist delete no longer lies**: a playlist that still holds downloads
+  is protected, and the screen says so instead of closing as if it were gone.
+- **Changing a playlist cover shows the new image immediately**, and *Remove
+  cover* actually clears it.
+- **Wrong lyrics**: the cache key now uses the whole title, so two songs by
+  the same artist no longer share one lyrics entry.
 - **UP NEXT**: tapping the pending *Play next* row plays it instead of showing
   "Could not play that song".
 - **Recently Played** no longer lags one song behind, and tapping a repeated
   row starts at the row you tapped.
 - **Search**: clearing the field cancels the in-flight search; playlist
   download progress can no longer exceed 100%.
-- **Player slider**: the elapsed clock follows the thumb while dragging, and a
-  track change clears a half-finished drag.
-- **Auto finds**: deleting a find removes the entry you picked (not a stale
-  position), and *Today*/*Yesterday* grouping survives DST.
+- **Player slider**: the elapsed clock follows the thumb while dragging, and
+  a track change clears a half-finished drag.
+- **Auto finds**: deleting a find removes the entry you picked, and
+  *Today*/*Yesterday* grouping survives daylight-saving changes.
 - **Update check** distinguishes "could not reach GitHub" from "you're on the
-  latest version"; a stalled APK download times out and leaves no partial file.
+  latest version"; a stalled APK download times out and leaves no partial
+  file.
 - **Find song**: dismissing the sheet cancels the capture, so the next attempt
   records immediately; Auto-listen can no longer start twice.
-- **Auto-listen**: swiping the app away stops the microphone service instead of
-  leaving a phantom "listening" notification.
-- **Full player**: the cover only flies from the mini bar that opened it (no
-  more big-cover-into-thumb animation when opening an artist page), and the
-  player no longer morphs out of a stale bar rect from an earlier screen.
-- **YTMusic**: continuation pages are parsed (search pages past the first no
-  longer come back empty) and album/artist rows get their real length.
+- **Auto-listen**: swiping the app away stops the microphone service instead
+  of leaving a phantom "listening" notification.
+- **Full player**: the cover only flies from the mini bar that opened it, and
+  the player no longer morphs from a stale bar rectangle from an earlier
+  screen.
+- **YTMusic**: continuation pages are parsed, so search pages past the first
+  no longer come back empty, and album/artist rows get their real length.
 - **Playback**: a superseded load can no longer evict a healthy cached file; a
-  false "completed" event reloads instead of parking the player; an offline
-  skip-search that a newer tap superseded no longer overrides it; resuming after
-  connectivity returns plays the paused song, not whatever now sits at that
-  queue index.
-- **Auto-listen / playback service**: the wake + Wi-Fi locks are released on
-  stop, and parked launch intents survive an activity recreate.
+  false "completed" event reloads instead of parking the player; a superseded
+  offline skip-search no longer overrides a newer tap; and resuming after
+  connectivity returns plays the paused song.
+- **Auto-listen / playback service**: wake and Wi-Fi locks are released on
+  stop, and parked launch intents survive an Activity recreation.
 
 ## [2.1.0] - 2026-10-22
 
 ### Added
-- **Up next in the full player**: the upcoming song is now shown while the
-  current track plays, so you can see what is coming without opening the queue.
-- **Check for updates** (Profile): reads the newest release from the project's
-  GitHub Releases, and when a newer version exists shows what changed, downloads
-  the APK, and hands it to the Android installer. Free and keyless — no server,
-  no API key. Includes the permanent release-signing setup (keystore +
-  `release.yml` workflow) so updates install over previous versions.
-- The Profile version label now comes from the platform (`package_info_plus`)
-  instead of a hand-typed string, so it cannot drift from `pubspec.yaml`.
+- **Up next in the full player**: the upcoming song is shown while the
+  current track plays.
+- **Check for updates** (Profile): reads the newest release from GitHub
+  Releases, and when a newer version exists shows what changed, downloads the
+  APK and hands it to the Android installer. Free and keyless — no server or
+  API key. Includes release-signing setup (keystore and `release.yml`) so
+  updates install over previous versions.
+- The Profile version label now comes from the platform
+  (`package_info_plus`) instead of a hand-typed string.
+- `CHANGELOG.md`, a GitHub Actions workflow running `flutter analyze` and
+  `flutter test`, README badges, a release-signing guide and per-ABI build
+  instructions.
 
 ### Changed
 - **The full player was remapped for a more premium feel**: cleaner layout,
-  calmer spacing and a firmer visual hierarchy, with the controls and artwork
-  reading as one surface instead of separate stacked blocks.
-- **Smoother animations** across the full player and the app's navigation:
-  the mini-player cover flies into the full player as a shared-element (Hero)
-  morph, the page eases in behind it with a gentle rise (480 ms open / 420 ms
-  close, emphasized curve), and the entrance/glass surfaces no longer stutter.
-- **Full player motion** now reads as a transition, not a snap.
-- **Ambient background**: the drifting washes no longer rebuild/relayout the
-  blob stack every frame — each blob is prebuilt with a RepaintBoundary and
-  only its transform updates, removing a constant per-frame cost on every
-  screen.
+  calmer spacing and a firmer visual hierarchy, with controls and artwork
+  reading as one surface.
+- **Smoother animations** across the full player and navigation: the
+  mini-player cover flies into the full player as a shared-element (Hero)
+  morph, the page eases in behind it (480 ms open / 420 ms close, emphasized
+  curve), and entrance/glass surfaces no longer stutter.
+- **Ambient background**: drifting washes no longer rebuild the blob stack
+  every frame — each blob has its own repaint boundary and only its transform
+  updates.
 - **Search is no longer song-catalogue-only**: it merges YouTube Music's
   "Songs" results with plain YouTube video results, so slowed/reverb, remix,
-  cover, lyric and sped-up uploads are visible. Non-music (trailers, movies,
-  TV, podcasts, interviews, long-form) is filtered out by the new
+  cover, lyric and sped-up uploads are visible. Non-music results (trailers,
+  movies, TV, podcasts, interviews, long-form) are filtered out by
   `SongFilter.applySearch`.
-- **RECOMMENDED FOR YOU** now fills to exactly 15 songs from the user's taste
-  pool: a strict pass, then a relaxed pass (personal-signal gate and per-artist
-  cap loosened) when the narrow pool falls short. Capped at 15.
-- **Release signing**: `android/app/build.gradle.kts` now reads
-  `android/key.properties` and uses that keystore when present, falling back to
-  the debug keystore otherwise. See the README's *Signing a release* section.
-- `flutter analyze` is now clean (0 issues). The vendored `plugins/audio_service`
-  copy is excluded from analysis, and the hand-written code was brought to zero
-  lints: `const` constructors, curly braces in flow control, the deprecated
-  `cacheExtent` → `scrollCacheExtent` migration, and 14 `BuildContext`-across-async-gap
-  sites that now capture `Navigator`/`ScaffoldMessenger` before awaiting.
-- `pubspec.lock` is committed (this is an app, not a library) so every contributor
-  and release resolves identical dependency versions.
-
-### Added
-- `CHANGELOG.md`.
-- GitHub Actions workflow running `flutter analyze` and `flutter test`.
-- README badges, release-signing guide, and per-ABI build instructions.
+- **RECOMMENDED FOR YOU** fills to exactly 15 songs from your taste pool: a
+  strict pass, then a relaxed pass when the narrow pool falls short.
+- **Release signing**: `android/app/build.gradle.kts` reads
+  `android/key.properties` and uses that keystore when present, falling back
+  to the debug keystore otherwise. See the README's *Signing a release*
+  section.
+- `flutter analyze` is clean (0 issues). The vendored `plugins/audio_service`
+  copy is excluded, and hand-written code was brought to zero lints.
+- `pubspec.lock` is committed so every contributor and release resolves
+  identical dependency versions.
 
 ### Fixed
 - The full player's artwork no longer pops into place on open: the landing
-  spot stays empty while the mini-player cover morphs into it, so the cover
-  arrives with the Hero instead of appearing instantly under the fading page.
-- The mini player and the floating tab bar now follow the Transparency setting
-  like every other glass surface (they were pinned to a solid tint).
-- **UK playback stalled for 30s then failed with `manifest failed ...
-  TimeoutException`**: the manifest resolve downloaded YouTube's watch page
-  (~1 MB, UK consent path) before asking the player API, all under one 30s
-  timeout. The watch page is no longer fetched, each YouTube client now gets
-  a 10s budget inside a 25s total, and the failure detail names the client
-  chain and elapsed time.
-- **UK playback still failed after that (`No song playing` in ~1.5s)**: on UK
-  IPs YouTube answers anonymous VISIONOS/ANDROID_VR player calls with
-  `LOGIN_REQUIRED` ("Sign in to confirm you're not a bot"), and IOS returns
-  only ciphered URLs. The provider now fetches a `visitorData` token once per
-  run and injects it into the client payloads — measured: VISIONOS goes from
-  `LOGIN_REQUIRED` to `OK` with direct audio URLs. IOS was dropped (no usable
-  URLs). A first-load failure now also shows its real reason instead of only
-  "No song playing": the player banner and the toast no longer depend on a
-  song still being loaded.
-- **First-run flow flashed the Home screen**: after entering a name,
-  `WelcomeScreen` set `_name` while the preferences step was still unflagged,
-  so `_stage()` briefly built the Home shell behind the avatar dialog before
-  swapping to preferences. `_showHome` is now the single authority for the
-  stage (the redundant `_showPreferences` flag is gone).
+  spot stays empty while the mini-player cover morphs into it.
+- The mini player and floating tab bar now follow the Transparency setting
+  like every other glass surface.
+- **UK playback stalled for 30 seconds then failed**: the manifest resolve
+  downloaded YouTube's watch page (~1 MB) before asking the player API, all
+  under one 30-second timeout. The watch page is no longer fetched, each
+  YouTube client gets a 10-second budget inside a 25-second total, and errors
+  name the client chain and elapsed time.
+- **UK playback still failed after that**: on UK IPs YouTube answers
+  anonymous VISIONOS/ANDROID_VR player calls with `LOGIN_REQUIRED` ("Sign in
+  to confirm you're not a bot"), and IOS returns only ciphered URLs. The
+  provider now fetches a `visitorData` token once per run and sends it with
+  client payloads. IOS was dropped. First-load failures now show the real
+  reason instead of only "No song playing".
+- **First-run flow flashed the Home screen**: after entering a name, the
+  preferences step briefly built the Home shell behind the avatar dialog.
+  `_showHome` is now the single authority for the stage.
 - **Entrance / onboarding jank**: `FadeSlideIn` (used by `Stagger`) and
-  `fadeRiseTransition` animated `Opacity` over subtrees with no
-  `RepaintBoundary`, so every frame of the entrance repainted the entire
-  child. That is very expensive on the heavy first-run screens. The child's
-  raster is now retained, so the fade/rise composites a cached layer instead.
-- `test/download_policy_test.dart` mock server never truncated the response, so the
-  "truncated connection" assertion could not fail; it now returns 416 after the
-  first short read.
-- `test/resolver_strategy_test.dart` asserted the string `bypassed` while the
-  resolver emits `bypassing`.
-- Codebase cleanup: removed dead code and unused helpers left behind by the
-  player remap, and brought the touched screens back to a single, smaller shape.
+  `fadeRiseTransition` animated `Opacity` over subtrees with no repaint
+  boundary, repainting the whole child every frame. The child's raster is now
+  retained so the fade composites a cached layer.
+- `test/download_policy_test.dart` now returns 416 after the first short read,
+  so the "truncated connection" assertion can actually fail.
+- `test/resolver_strategy_test.dart` expected `bypassed` while the resolver
+  emits `bypassing`; the test now matches.
+- Codebase cleanup: removed dead code and unused helpers left by the player
+  remap.
 
 ### Removed
-- Hardcoded InnerTube API key, all debug logging, dead source files, unused
-  dependencies, and build artifacts. The repository is 1.1 MB.
+- Hardcoded InnerTube API key, debug logging, dead source files, unused
+  dependencies and build artifacts.
+
+## [2.0.4] - 2026-10-16
+
+### Changed
+- F-Droid metadata added under `fastlane/`.
+
+### Fixed
+- The in-app updater is now hidden in builds installed from F-Droid, which
+  handles updates itself.
+
+## [2.0.3] - 2026-10-15
+
+### Added
+- **In-app update checker**: checks GitHub Releases for a newer version.
+
+## [2.0.2] - 2026-10-15
+
+### Changed
+- Internal cleanup of provider cooldown machinery, Quick Picks ranking, dead
+  model fields and documentation.
+
+## [2.0.1] - 2026-10-15
+
+### Changed
+- Download cache retention extended from 7 days to 30 days.
+
+## [2.0.0] - 2026-10-15
+
+### Added
+- **Find song**: records about 6 seconds of audio, fingerprints it and names
+  the track, then resolves it to a playable YouTube song. Available from
+  Profile or a Quick Settings tile.
+- **Auto listen**: keeps naming songs in the background with a microphone
+  foreground service, a Quick Settings tile, a launcher shortcut and a silent
+  "Listening for music" notification. Recording never takes audio focus, so
+  playback from Atlas or other apps continues.
+- **Auto song fetch history**: a timestamped list in Profile with per-row
+  removal and a delete-all action.
+- "Developed by myLastNeuron" shown in the About dialog.
+
+## [1.0.4] - 2026-10-10
+
+### Fixed
+- See-through nav bar and mini player, artist songs and test updates.
+
+## [1.0.3] - 2026-10-07
+
+### Changed
+- Removed dead code and over-engineering across the app.
+
+## [1.0.2] - 2026-10-03
+
+### Added
+- History page, unfiltered likes, playlist like, and general app updates.
+
+### Fixed
+- About shows a plain version number instead of the internal build stamp.
 
 ## [1.0.1+2] - 2026-09-29
 
@@ -419,9 +455,24 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Onboarding taste preferences and a profile screen.
 
 ### Notes
-- **Android only.** There is no `ios/` folder and iOS builds are not supported.
+- **Android only.** There is no `ios/` folder and iOS builds are not
+  supported.
 - Release builds fall back to the debug keystore unless
   `android/key.properties` is present. See the README's *Releasing* section.
 
-[Unreleased]: https://github.com/myLastNeuron/Atlas-Music/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.3.2...v2.4.0
+[2.3.2]: https://github.com/myLastNeuron/Atlas-Music/compare/2.3.1...v2.3.2
+[2.3.1]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.3.0...2.3.1
+[2.3.0]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.2.0...v2.3.0
+[2.2.0]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.1.0...v2.2.0
+[2.1.0]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.0.4...v2.1.0
+[2.0.4]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.0.3...v2.0.4
+[2.0.3]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.0.2...v2.0.3
+[2.0.2]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.0.1...v2.0.2
+[2.0.1]: https://github.com/myLastNeuron/Atlas-Music/compare/v2.0.0...v2.0.1
+[2.0.0]: https://github.com/myLastNeuron/Atlas-Music/compare/v1.0.4...v2.0.0
+[1.0.4]: https://github.com/myLastNeuron/Atlas-Music/compare/v1.0.3...v1.0.4
+[1.0.3]: https://github.com/myLastNeuron/Atlas-Music/compare/v1.0.2...v1.0.3
+[1.0.2]: https://github.com/myLastNeuron/Atlas-Music/compare/v1.0.1...v1.0.2
 [1.0.1+2]: https://github.com/myLastNeuron/Atlas-Music/releases/tag/v1.0.1

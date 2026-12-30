@@ -74,6 +74,43 @@ class YouTubeService {
         return mergeResults(songs, videos, cap: limit * 2);
       });
 
+  /// Podcast episodes for [query] (YouTube Music's episodes filter), tagged
+  /// `isPodcast` with the show name as artist and lengths from the batch queue
+  /// metadata. Full episodes are prioritized: short clips (<5 min) and obvious
+  /// shorts/highlights are hidden, with extra result pages fetched as needed so
+  /// [limit] full episodes are still returned. No legacy YouTube fallback: it
+  /// has no podcast classification and would mix unrelated videos into the
+  /// podcast lane.
+  Future<List<Song>> searchPodcasts(String query, {int limit = 16}) =>
+      _cachedSearch('p:$query:$limit',
+          () => _ytm.searchPodcastEpisodes(query, limit: limit));
+
+  /// Episodes for one podcast show/creator [name]. Resolves the show's
+  /// `MPSP…` browseId and reads its episode list (durations included, short
+  /// clips/highlights hidden, continuation pages followed until enough full
+  /// episodes are collected), then falls back to a name-filtered episode search.
+  Future<List<Song>> podcastCreatorEpisodes(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return Future.value(const []);
+    return _cachedSearch('pc:$clean', () async {
+      try {
+        final showId = await _ytm.resolvePodcastShowId(clean);
+        if (showId != null) {
+          final episodes = await _ytm.browsePodcastShow(showId);
+          if (episodes.isNotEmpty) return episodes;
+        }
+      } catch (_) {
+        // Show page failed; fall back to the name-filtered search below.
+      }
+      final found = await searchPodcasts(clean, limit: 30);
+      return found
+          .where((s) =>
+              YouTubeMusicSearch.podcastCreatorMatches(s.artist, clean) ||
+              YouTubeMusicSearch.podcastCreatorMatches(s.channel, clean))
+          .toList();
+    });
+  }
+
   /// Runs a search through the recent-results cache.
   Future<List<Song>> _cachedSearch(
       String key, Future<List<Song>> Function() fetch) async {

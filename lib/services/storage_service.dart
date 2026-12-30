@@ -50,6 +50,12 @@ class StorageService extends ChangeNotifier {
     return result;
   }
 
+  static final Object _strictReadKey = Object();
+
+  // An unreadable collection must not replace the last good snapshot with [].
+  static Future<T> withStrictReads<T>(Future<T> Function() read) =>
+      runZoned(read, zoneValues: {_strictReadKey: true});
+
   /// Decodes a JSON-backed preference. A truncated/corrupt value would
   /// otherwise throw on every read for the rest of the install, bricking
   /// Home, Library and Profile with no recovery path. Corrupt data is
@@ -59,6 +65,7 @@ class StorageService extends ChangeNotifier {
     try {
       return json.decode(raw) as T;
     } catch (_) {
+      if (Zone.current[_strictReadKey] == true) rethrow;
       return null;
     }
   }
@@ -451,7 +458,8 @@ class StorageService extends ChangeNotifier {
       stats[song.id] = entry;
       await _saveStats(stats);
 
-      if (song.artist.isNotEmpty) {
+      // Episodes stay in stats/history but never seed music query rails.
+      if (!song.isPodcast && song.artist.isNotEmpty) {
         final artists = await _getTopArtists();
         artists[song.artist] = (artists[song.artist] ?? 0) + 1;
         await _saveTopArtists(artists);

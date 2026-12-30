@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:atlas_music/models/song.dart';
+import 'package:atlas_music/services/youtube_service.dart';
 import 'package:atlas_music/services/ytmusic_search.dart';
 
 /// A search row: title, artist, video id and an optional length in the
@@ -175,6 +177,48 @@ Map<String, dynamic> videoRow(
 
 http.Response jsonResponse(Object body) => http.Response(json.encode(body), 200,
     headers: {'content-type': 'application/json'});
+
+/// Real (trimmed) podcast responses captured in Phase 0 / Phase 2 probe.
+Map<String, dynamic> podcastFixture(String name) => json.decode(
+      File('test/fixtures/podcasts/$name').readAsStringSync(),
+    ) as Map<String, dynamic>;
+
+/// A podcast episode search row whose subtitle links the show's `MPSP…` id.
+Map<String, dynamic> podcastRow(
+    String title, String show, String showId, String videoId) {
+  return {
+    'musicResponsiveListItemRenderer': {
+      'flexColumns': [
+        {
+          'musicResponsiveListItemFlexColumnRenderer': {
+            'text': {
+              'runs': [
+                {'text': title}
+              ]
+            }
+          }
+        },
+        {
+          'musicResponsiveListItemFlexColumnRenderer': {
+            'text': {
+              'runs': [
+                {'text': 'Dec 20'},
+                {'text': ' • '},
+                {
+                  'text': show,
+                  'navigationEndpoint': {
+                    'browseEndpoint': {'browseId': showId}
+                  }
+                },
+              ]
+            }
+          }
+        },
+      ],
+      'playlistItemData': {'videoId': videoId},
+    }
+  };
+}
 
 Map<String, dynamic> radioItem(
   String title,
@@ -396,6 +440,382 @@ void main() {
     expect(videos.map((v) => v.musicVideoType),
         ['MUSIC_VIDEO_TYPE_OMV', 'MUSIC_VIDEO_TYPE_UGC', '']);
     expect(videos.first.channel, 'The Weeknd');
+  });
+
+  test('podcast episode search hydrates durations from batch queue', () async {
+    final urls = <Uri>[];
+    late Map<String, dynamic> searchBody;
+    late Map<String, dynamic> queueBody;
+    final client = MockClient((request) async {
+      urls.add(request.url);
+      final body = json.decode(request.body) as Map<String, dynamic>;
+      if (request.url.path.endsWith('/music/get_queue')) {
+        queueBody = body;
+        return jsonResponse(podcastFixture('get_queue.json'));
+      }
+      searchBody = body;
+      return jsonResponse(podcastFixture('episode_search_en.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchPodcastEpisodes('Lex Fridman Podcast', limit: 8);
+
+    expect(urls.first.path, endsWith('/youtubei/v1/search'));
+    expect(searchBody['params'], 'EgWKAQJIAWoMEA4QChADEAQQCRAF');
+    expect(urls.last.path, endsWith('/music/get_queue'));
+    expect(queueBody['videoIds'], ['Ghu6Od2nCuA', '69lmLakvDdE']);
+    expect(songs.map((s) => s.videoId), ['Ghu6Od2nCuA', '69lmLakvDdE']);
+    expect(songs.map((s) => s.duration), const [
+      Duration(hours: 2, minutes: 33, seconds: 49),
+      Duration(hours: 3, minutes: 40, seconds: 2),
+    ]);
+    expect(songs.map((s) => s.artist),
+        ['Lex Fridman Podcast', 'Lex Fridman Podcast']);
+    expect(
+        songs.every((s) => s.channel == 'Lex Fridman Podcast' && s.isPodcast),
+        isTrue);
+  });
+
+  test('Hindi podcast search keeps native script and show names', () async {
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/music/get_queue')) {
+        return jsonResponse(podcastFixture('get_queue.json'));
+      }
+      return jsonResponse(podcastFixture('episode_search_hi.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchPodcastEpisodes('हिंदी पॉडकास्ट', limit: 8);
+
+    expect(songs.map((s) => s.videoId), ['nK9a7oPfEaA', '--MGkeVVR7s']);
+    expect(songs.map((s) => s.duration), const [
+      Duration(minutes: 20, seconds: 8),
+      Duration(minutes: 11, seconds: 35),
+    ]);
+    expect(songs.map((s) => s.artist),
+        ['Din Bhar : BBC Hindi Bulletin', "Centurion's Podcast"]);
+    expect(songs[0].title, contains('Sheikh Hasina'));
+    expect(songs[1].title, contains('हिंदी'));
+    expect(songs.every((s) => s.isPodcast), isTrue);
+  });
+
+  test('episode MPSP show name wins over a different queue byline', () async {
+    final queue = podcastFixture('get_queue.json');
+    final datas = queue['queueDatas'] as List;
+    final content = (datas.first as Map)['content'] as Map;
+    final pvr = content['playlistPanelVideoRenderer'] as Map;
+    pvr['longBylineText'] = {
+      'runs': [
+        {'text': 'Wrong Queue Byline'}
+      ]
+    };
+    pvr['shortBylineText'] = {
+      'runs': [
+        {'text': 'Wrong Queue Byline'}
+      ]
+    };
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/music/get_queue')) {
+        return jsonResponse(queue);
+      }
+      return jsonResponse(podcastFixture('episode_search_en.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchPodcastEpisodes('Lex Fridman Podcast', limit: 8);
+
+    expect(songs.first.artist, 'Lex Fridman Podcast');
+    expect(songs.first.channel, 'Lex Fridman Podcast');
+  });
+
+  test('podcast episode search drops live rows with no length', () async {
+    late Map<String, dynamic> queueBody;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/music/get_queue')) {
+        queueBody = json.decode(request.body) as Map<String, dynamic>;
+        return jsonResponse(podcastFixture('get_queue.json'));
+      }
+      return jsonResponse(podcastFixture('episode_search_live_en.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchPodcastEpisodes('live podcast', limit: 8);
+
+    expect(queueBody['videoIds'], ['3m0SrJwfio8', 'h3amNfnSC-I']);
+    expect(songs.map((s) => s.videoId), ['h3amNfnSC-I']);
+    expect(songs.single.duration,
+        const Duration(hours: 1, minutes: 3, seconds: 5));
+    expect(songs.single.artist, "Conan O'Brien Needs A Friend");
+  });
+
+  test('45s and 1min clips are dropped after queue duration hydration',
+      () async {
+    final queue = podcastFixture('get_queue.json');
+    final datas = queue['queueDatas'] as List;
+    void setLength(int index, String length) {
+      final content = (datas[index] as Map)['content'] as Map;
+      final pvr = content['playlistPanelVideoRenderer'] as Map;
+      pvr['lengthText'] = {
+        'runs': [
+          {'text': length}
+        ]
+      };
+    }
+
+    setLength(0, '0:45');
+    setLength(1, '1:00');
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/music/get_queue')) {
+        return jsonResponse(queue);
+      }
+      return jsonResponse(podcastFixture('episode_search_en.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchPodcastEpisodes('Lex Fridman Podcast', limit: 8);
+
+    expect(songs, isEmpty);
+  });
+
+  test('music search leaves ATV rows untagged as podcasts', () async {
+    final client = MockClient((request) async =>
+        jsonResponse(podcastFixture('songs_search_control_en.json')));
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchSongs('Wonderwall', limit: 5);
+
+    expect(songs.single.title, 'Wonderwall');
+    expect(songs.single.artist, 'Oasis');
+    expect(songs.single.isPodcast, isFalse);
+  });
+
+  test('podcast rows stay tagged through the shared music row parser', () {
+    final songs = YouTubeMusicSearch.parseAlbumJson(
+        podcastFixture('videos_search_fallback_en.json'));
+
+    expect(songs.map((s) => s.isPodcast), [false, true]);
+    expect(songs[0].artist, 'Sleepwalker Recordings');
+    expect(songs[1].artist, 'TRANCELATION');
+  });
+
+  test('video-search podcast rows use the show name, not the date', () async {
+    final client = MockClient((request) async =>
+        jsonResponse(podcastFixture('videos_search_fallback_en.json')));
+
+    final videos =
+        await YouTubeMusicSearch(client: client).searchVideos('Lex Fridman');
+
+    expect(videos.map((v) => v.musicVideoType),
+        ['MUSIC_VIDEO_TYPE_UGC', 'MUSIC_VIDEO_TYPE_PODCAST_EPISODE']);
+    expect(videos[0].channel, 'Sleepwalker Recordings');
+    expect(videos[1].channel, 'TRANCELATION');
+  });
+
+  test('the fixed-column clock reads H:MM:SS lengths', () async {
+    final client = MockClient((request) async =>
+        jsonResponse(tabbed([rowWithFixedLength('Episode', '1:12:33')])));
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .searchSongs('query', limit: 20);
+
+    expect(songs.single.duration,
+        const Duration(hours: 1, minutes: 12, seconds: 33));
+  });
+
+  test('podcast show browse parses human durations and show name', () {
+    final songs = YouTubeMusicSearch.parsePodcastShowJson(
+        podcastFixture('show_browse_en.json'));
+
+    expect(songs.map((s) => s.videoId), ['Ghu6Od2nCuA', 'NYFGCESmikA']);
+    expect(songs.map((s) => s.duration), const [
+      Duration(hours: 2, minutes: 33),
+      Duration(hours: 5, minutes: 15),
+    ]);
+    expect(
+        songs.every((s) =>
+            s.artist == 'Lex Fridman Podcast' &&
+            s.channel == 'Lex Fridman Podcast' &&
+            s.isPodcast),
+        isTrue);
+  });
+
+  test('podcast show browse parses min/sec durations', () {
+    final songs = YouTubeMusicSearch.parsePodcastShowJson(
+        podcastFixture('show_browse_short_en.json'));
+
+    expect(songs.map((s) => s.duration), const [
+      Duration(minutes: 10, seconds: 4),
+      Duration(minutes: 7, seconds: 1),
+    ]);
+    expect(songs.every((s) => s.artist == 'NPR News Now'), isTrue);
+  });
+
+  test('Hindi show browse parses minute durations and titles', () {
+    final songs = YouTubeMusicSearch.parsePodcastShowJson(
+        podcastFixture('show_browse_hi.json'));
+
+    expect(songs.map((s) => s.duration),
+        const [Duration(minutes: 20), Duration(minutes: 20)]);
+    expect(songs.first.title, contains('Sheikh Hasina'));
+    expect(
+        songs.every(
+            (s) => s.artist == 'Din Bhar : BBC Hindi Bulletin' && s.isPodcast),
+        isTrue);
+  });
+
+  test('non-Latin creator names resolve to their show browseId', () async {
+    const cases = {
+      'हिंदी पॉडकास्ट': 'MPSPPLhindi',
+      'परिवार हिंदी कहानी': 'MPSPPLfamily',
+      'بودكاست أخبار': 'MPSPPLarabic',
+      '뉴스 팟캐스트': 'MPSPPLkorean',
+      'ニュース ポッドキャスト': 'MPSPPLjapanese',
+      'новости подкаст': 'MPSPPLrussian',
+      '新闻播客': 'MPSPPLchinese',
+    };
+    for (final entry in cases.entries) {
+      final data = tabbed([podcastRow('Episode', entry.key, entry.value, 'v')]);
+      expect(YouTubeMusicSearch.podcastNameKey(entry.key), isNotEmpty,
+          reason: entry.key);
+      expect(
+          YouTubeMusicSearch.podcastShowIdFromSearchJson(data, entry.key),
+          entry.value,
+          reason: entry.key);
+    }
+    var calls = 0;
+    final client = MockClient((request) async {
+      calls++;
+      return jsonResponse(tabbed([
+        podcastRow('Episode', 'परिवार हिंदी कहानी', 'MPSPPLfamily', 'v')
+      ]));
+    });
+    final id = await YouTubeMusicSearch(client: client)
+        .resolvePodcastShowId('परिवार हिंदी कहानी');
+    expect(id, 'MPSPPLfamily');
+    expect(calls, 1);
+  });
+
+  test('podcast creator key keeps combining marks', () {
+    expect(YouTubeMusicSearch.podcastNameKey('हिंदी'),
+        isNot(YouTubeMusicSearch.podcastNameKey('हद')));
+    expect(
+        YouTubeMusicSearch.podcastCreatorMatches('हिंदी पॉडकास्ट', 'हिंदी'),
+        isTrue);
+    expect(
+        YouTubeMusicSearch.podcastCreatorMatches('हद पॉडकास्ट', 'हिंदी'),
+        isFalse);
+  });
+
+  test('creator matching avoids substring false positives', () {
+    expect(YouTubeMusicSearch.podcastCreatorMatches('Daily', 'AI'), isFalse);
+    expect(YouTubeMusicSearch.podcastCreatorMatches('Daily', 'Daily'), isTrue);
+    expect(
+        YouTubeMusicSearch.podcastCreatorMatches(
+            'Lex Fridman Podcast', 'Lex Fridman'),
+        isTrue);
+    expect(
+        YouTubeMusicSearch.podcastCreatorMatches('Showcase', 'Show'), isFalse);
+    final data = tabbed([
+      podcastRow('Ep', 'Daily', 'MPSPPLdaily', 'v1'),
+      podcastRow('Ep', 'AI', 'MPSPPLai', 'v2'),
+    ]);
+    expect(
+        YouTubeMusicSearch.podcastShowIdFromSearchJson(data, 'AI'),
+        'MPSPPLai');
+    expect(
+        YouTubeMusicSearch.podcastShowIdFromSearchJson(
+            tabbed([podcastRow('Ep', 'Daily', 'MPSPPLdaily', 'v1')]), 'AI'),
+        isNull);
+  });
+
+  test('podcast show id resolves from episode search fixture', () {
+    expect(
+      YouTubeMusicSearch.podcastShowIdFromSearchJson(
+          podcastFixture('episode_search_en.json'), 'Lex Fridman Podcast'),
+      'MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4',
+    );
+    expect(
+      YouTubeMusicSearch.podcastShowIdFromSearchJson(
+          podcastFixture('episode_search_hi.json'), "Centurion's Podcast"),
+      'MPSPPL6BssuQF4S7yZ2K_6AOCaqMFcBYzZK0FI',
+    );
+    expect(
+      YouTubeMusicSearch.podcastShowIdFromSearchJson(
+          podcastFixture('episode_search_en.json'), 'No Such Show'),
+      isNull,
+    );
+  });
+
+  test('resolvePodcastShowId uses the episodes search', () async {
+    late Map<String, dynamic> body;
+    final client = MockClient((request) async {
+      body = json.decode(request.body) as Map<String, dynamic>;
+      return jsonResponse(podcastFixture('episode_search_en.json'));
+    });
+
+    final id = await YouTubeMusicSearch(client: client)
+        .resolvePodcastShowId('Lex Fridman Podcast');
+
+    expect(id, 'MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4');
+    expect(body['params'], 'EgWKAQJIAWoMEA4QChADEAQQCRAF');
+  });
+
+  test('browsePodcastShow reads MPSP episode rows', () async {
+    late Map<String, dynamic> body;
+    final client = MockClient((request) async {
+      body = json.decode(request.body) as Map<String, dynamic>;
+      return jsonResponse(podcastFixture('show_browse_en.json'));
+    });
+
+    final songs = await YouTubeMusicSearch(client: client)
+        .browsePodcastShow('MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4');
+
+    expect(body['browseId'], 'MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4');
+    expect(songs.map((s) => s.videoId), ['Ghu6Od2nCuA', 'NYFGCESmikA']);
+  });
+
+  group('podcast live smoke (metadata only)', () {
+    final enabled = Platform.environment['PODCAST_LIVE'] == '1';
+    test('searchPodcasts returns real episodes', () async {
+      final yt = YouTubeService();
+      try {
+        final songs = await yt.searchPodcasts('Lex Fridman Podcast', limit: 4);
+        expect(songs, isNotEmpty);
+        expect(songs.every((s) => s.isPodcast && s.duration > Duration.zero),
+            isTrue);
+        expect(songs.every((s) => s.artist.isNotEmpty), isTrue);
+      } finally {
+        yt.dispose();
+      }
+    }, skip: enabled ? false : 'set PODCAST_LIVE=1 to run live metadata smoke');
+    test('podcastCreatorEpisodes returns real show episodes', () async {
+      final yt = YouTubeService();
+      try {
+        final songs = await yt.podcastCreatorEpisodes('Lex Fridman Podcast');
+        expect(songs, isNotEmpty);
+        expect(songs.every((s) => s.isPodcast && s.duration > Duration.zero),
+            isTrue);
+        expect(songs.first.artist, contains('Lex Fridman'));
+      } finally {
+        yt.dispose();
+      }
+    }, skip: enabled ? false : 'set PODCAST_LIVE=1 to run live metadata smoke');
+    test('Hindi searchPodcasts and podcastCreatorEpisodes work', () async {
+      final yt = YouTubeService();
+      try {
+        final songs = await yt.searchPodcasts('हिंदी कहानी पॉडकास्ट', limit: 6);
+        expect(songs, isNotEmpty);
+        expect(songs.every((s) => s.isPodcast && s.duration > Duration.zero),
+            isTrue);
+        final creator = await yt.podcastCreatorEpisodes('परिवार हिंदी कहानी');
+        expect(creator, isNotEmpty);
+        expect(creator.every((s) => s.isPodcast && s.duration > Duration.zero),
+            isTrue);
+        expect(creator.first.artist, contains('परिवार'));
+      } finally {
+        yt.dispose();
+      }
+    }, skip: enabled ? false : 'set PODCAST_LIVE=1 to run live metadata smoke');
   });
 
   group('pickOfficialVideo', () {

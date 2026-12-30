@@ -173,14 +173,16 @@ class BackupService {
       final language = await prefs.getLanguage();
       final genres = await prefs.getGenres();
       final artists = await prefs.getArtists();
-      final content = await _encodeBackup(
-        name: name,
-        theme: theme,
-        glass: glass,
-        videoMode: videoMode,
-        language: language.name,
-        genres: genres,
-        artists: artists,
+      final content = await StorageService.withStrictReads(
+        () => _encodeBackup(
+          name: name,
+          theme: theme,
+          glass: glass,
+          videoMode: videoMode,
+          language: language.name,
+          genres: genres,
+          artists: artists,
+        ),
       );
       if (_applying || generation != _generation || !canWrite()) return false;
       final saved = await _channel

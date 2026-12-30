@@ -47,6 +47,25 @@ void main() {
     }
   });
 
+  test('podcast listens update stats but never seed top artists', () async {
+    final storage = StorageService();
+    final episode = Song(
+      id: 'ep1',
+      title: 'Episode 1',
+      artist: 'Podcast Host',
+      thumbnailUrl: '',
+      duration: const Duration(minutes: 40),
+      isPodcast: true,
+    );
+    await storage.recordListen(episode, listenedMs: 60000, skipped: false);
+    await storage.recordListen(songFor('m1'), listenedMs: 3000, skipped: false);
+
+    final stats = await storage.getListeningStats();
+    expect(stats['ep1']?['playCount'], 1);
+    expect(stats['ep1']?['totalMs'], 60000);
+    expect(await storage.getTopArtists(), ['Artist m1']);
+  });
+
   test('concurrent toggles of the same song resolve deterministically',
       () async {
     final storage = StorageService();

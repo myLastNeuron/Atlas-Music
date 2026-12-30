@@ -22,6 +22,7 @@ class FloatingGlassNav extends StatelessWidget {
     const items = [
       (Icons.home_outlined, Icons.home, 'Home'),
       (Icons.search_outlined, Icons.search, 'Search'),
+      (Icons.podcasts_outlined, Icons.podcasts, 'Podcasts'),
       (Icons.library_music_outlined, Icons.library_music, 'Library'),
       (Icons.person_outline, Icons.person, 'Profile'),
     ];
@@ -76,44 +77,59 @@ class FloatingGlassNav extends StatelessWidget {
                     final active = i == currentIndex;
                     final data = items[i];
                     return Expanded(
-                      child: MotionPress(
-                        scale: 0.94,
-                        child: GestureDetector(
-                          key: ValueKey('nav_$i'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => onTap(i),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                AnimatedScale(
-                                  scale: active ? 1.08 : 1,
-                                  duration:
-                                      AppMotion.dur(context, AppMotion.micro),
-                                  curve: Curves.easeOutBack,
-                                  child: Icon(active ? data.$2 : data.$1,
-                                      size: 22,
+                      child: Semantics(
+                        key: ValueKey('nav_$i'),
+                        button: true,
+                        selected: active,
+                        label: data.$3,
+                        excludeSemantics: true,
+                        onTap: () => onTap(i),
+                        child: MotionPress(
+                          scale: 0.94,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => onTap(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 8, horizontal: 2),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AnimatedScale(
+                                    scale: active ? 1.08 : 1,
+                                    duration: AppMotion.dur(
+                                        context, AppMotion.micro),
+                                    curve: Curves.easeOutBack,
+                                    child: Icon(active ? data.$2 : data.$1,
+                                        size: 22,
+                                        color: active
+                                            ? AppColors.ink
+                                            : AppColors.mute),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  AnimatedDefaultTextStyle(
+                                    duration: AppMotion.dur(
+                                        context, AppMotion.micro),
+                                    curve: AppMotion.curve,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: active
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
                                       color: active
                                           ? AppColors.ink
-                                          : AppColors.mute),
-                                ),
-                                const SizedBox(height: 2),
-                                AnimatedDefaultTextStyle(
-                                  duration:
-                                      AppMotion.dur(context, AppMotion.micro),
-                                  curve: AppMotion.curve,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: active
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                    color:
-                                        active ? AppColors.ink : AppColors.mute,
+                                          : AppColors.mute,
+                                    ),
+                                    // Scale down rather than clip so all five
+                                    // labels stay readable on narrow phones.
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(data.$3,
+                                          maxLines: 1, softWrap: false),
+                                    ),
                                   ),
-                                  child: Text(data.$3),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),

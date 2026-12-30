@@ -36,6 +36,19 @@ class VideoCandidate {
   bool get official => musicVideoType == 'MUSIC_VIDEO_TYPE_OMV';
 }
 
+/// Queue metadata for one podcast episode from `music/get_queue`.
+class _PodcastQueueMeta {
+  final Duration duration;
+  final bool live;
+  final String show;
+
+  const _PodcastQueueMeta({
+    required this.duration,
+    required this.live,
+    required this.show,
+  });
+}
+
 /// Searches the YouTube Music catalogue directly (InnerTube `WEB_REMIX`
 /// client) instead of plain youtube.com search.
 ///
@@ -79,6 +92,26 @@ class YouTubeMusicSearch {
   /// [_songsParams] returns only MUSIC_VIDEO_TYPE_ATV art tracks.
   static const String _videosParams = 'EgWKAQIQAWoMEA4QChADEAQQCRAF';
 
+  /// `get_search_params(filter="episodes")` = "EgWKAQ" + "JI" + "AWoMEA…".
+  /// Episode rows are MUSIC_VIDEO_TYPE_PODCAST_EPISODE; the "podcasts" filter
+  /// instead returns creator channels, not episodes.
+  static const String _episodesParams = 'EgWKAQJIAWoMEA4QChADEAQQCRAF';
+
+  /// Podcast rows shorter than this are clips/previews, not full episodes.
+  static const Duration _minPodcastDuration = Duration(minutes: 5);
+
+  /// Obvious clip/highlight titles hidden even when the length is longer.
+  static final RegExp _podcastClipTitle = RegExp(
+    r'(?:^|[^\p{L}\p{N}])'
+    r'(?:#shorts?|shorts|clips?|highlights?|teaser|trailers?|'
+    r'best\s+(?:of|off|moments?))'
+    r'(?:$|[^\p{L}\p{N}])',
+    caseSensitive: false,
+    unicode: true,
+  );
+  static const String _queueUrl =
+      'https://music.youtube.com/youtubei/v1/music/get_queue';
+
   final http.Client _client;
 
   /// Songs only (no music videos). Returns an empty list when the query has
@@ -121,6 +154,149 @@ class YouTubeMusicSearch {
         title: song.title,
         channel: song.channel,
       ));
+    }
+    return out;
+  }
+
+  /// Podcast episodes for [query], tagged `isPodcast` with the show name as
+  /// artist/channel. Episode search rows carry no duration, so lengths are
+  /// hydrated from batch `music/get_queue` calls; live, unverifiable and short
+  /// clip/highlight rows are dropped. Pages are followed only until [limit]
+  /// full episodes survive the filter, so filtering never starves the list.
+  Future<List<Song>> searchPodcastEpisodes(String query,
+      {int limit = 16}) async {
+    if (limit <= 0) return const [];
+    final out = <Song>[];
+    final seen = <String>{};
+    var data = await _post(_searchUrl, {
+      'query': query,
+      'params': _episodesParams,
+    });
+    for (var page = 0; out.length < limit; page++) {
+      final rows = <Song>[];
+      for (final item in _songItems(data)) {
+        final s = _toSong(item);
+        if (s == null || !s.isPodcast) continue;
+        if (!seen.add(s.videoId ?? s.id)) continue;
+        if (_isPodcastClipTitle(s.title)) continue;
+        rows.add(s);
+      }
+      if (rows.isNotEmpty) {
+        final meta =
+            await _podcastQueueMeta([for (final s in rows) s.videoId ?? s.id]);
+        for (final s in rows) {
+          if (out.length >= limit) break;
+          final m = meta[s.videoId ?? s.id];
+          if (m == null || m.live || m.duration <= Duration.zero) continue;
+          if (!_keepPodcastEpisode(s.title, m.duration)) continue;
+          // The episode row's MPSP-linked show name is the precise one; the
+          // queue byline is only a fallback when the row carried no show name.
+          final precise = s.artist.trim();
+          final fallback = m.show.trim();
+          final show = precise.isNotEmpty && precise != 'Unknown'
+              ? precise
+              : (fallback.isEmpty ? 'Unknown' : fallback);
+          out.add(Song(
+            id: s.id,
+            title: s.title,
+            artist: show,
+            thumbnailUrl: _upgradePodcastThumb(s.thumbnailUrl),
+            duration: m.duration,
+            videoId: s.videoId,
+            channel: show,
+            isPodcast: true,
+          ));
+        }
+      }
+      if (out.length >= limit) break;
+      final token = _continuationOf(data);
+      if (token == null || page >= _maxSearchPages) break;
+      try {
+        data = await _post(_searchUrl, {'continuation': token});
+      } catch (_) {
+        // Keep the episodes already collected instead of losing the list.
+        break;
+      }
+    }
+    return out;
+  }
+
+  static bool _isPodcastClipTitle(String title) =>
+      _podcastClipTitle.hasMatch(title);
+
+  static bool _keepPodcastEpisode(String title, Duration duration) =>
+      duration >= _minPodcastDuration && !_isPodcastClipTitle(title);
+
+  /// Resolves a show/creator *name* to its `MPSP…` show browseId by matching
+  /// the show name in episode-search rows (their subtitle links the show).
+  Future<String?> resolvePodcastShowId(String name) async {
+    if (podcastNameKey(name).isEmpty) return null;
+    final data = await _post(_searchUrl, {
+      'query': name,
+      'params': _episodesParams,
+    });
+    return podcastShowIdFromSearchJson(data, name);
+  }
+
+  /// Reads a podcast show page (`browseId = MPSP…`): its episodes as songs,
+  /// following continuation pages. Show rows are
+  /// `musicMultiRowListItemRenderer` with human durations ("2 hr 33 min"),
+  /// unlike music album rows.
+  Future<List<Song>> browsePodcastShow(String browseId,
+      {int limit = 40}) async {
+    final data = await _post(_browseUrl, {'browseId': browseId});
+    final showName = _showNameOf(data);
+    final out = parsePodcastShowJson(data, showName: showName);
+    final seen = {for (final s in out) s.videoId ?? s.id};
+    var token = _continuationOf(data);
+    for (var page = 0;
+        token != null && page < _maxPages && out.length < limit;
+        page++) {
+      final Map<String, dynamic> next;
+      try {
+        next = await _post(_browseUrl, {'continuation': token});
+      } catch (_) {
+        // Keep the episodes already collected instead of losing the list.
+        break;
+      }
+      for (final song in parsePodcastShowJson(next, showName: showName)) {
+        if (seen.add(song.videoId ?? song.id)) out.add(song);
+      }
+      token = _continuationOf(next);
+    }
+    return out.length > limit ? out.sublist(0, limit) : out;
+  }
+
+  /// Length/show/live metadata from `music/get_queue` (batch, keyed by video
+  /// id). Requests are chunked to keep one payload bounded.
+  Future<Map<String, _PodcastQueueMeta>> _podcastQueueMeta(
+      List<String> videoIds) async {
+    const chunkSize = 50;
+    final out = <String, _PodcastQueueMeta>{};
+    for (var i = 0; i < videoIds.length; i += chunkSize) {
+      final end =
+          i + chunkSize > videoIds.length ? videoIds.length : i + chunkSize;
+      final data =
+          await _post(_queueUrl, {'videoIds': videoIds.sublist(i, end)});
+      final datas = data['queueDatas'];
+      if (datas is! List) continue;
+      for (final raw in datas) {
+        if (raw is! Map) continue;
+        final content = raw['content'];
+        final pvr = _map(content, 'playlistPanelVideoRenderer') ??
+            _map(
+                _map(_map(content, 'playlistPanelVideoWrapperRenderer'),
+                    'primaryRenderer'),
+                'playlistPanelVideoRenderer');
+        if (pvr == null) continue;
+        final id = _string(pvr, 'videoId');
+        if (id == null || id.isEmpty) continue;
+        out[id] = _PodcastQueueMeta(
+          duration: _clock(pvr['lengthText']),
+          live: _hasLiveBadge(pvr['badges']),
+          show: _byline(pvr),
+        );
+      }
     }
     return out;
   }
@@ -171,9 +347,8 @@ class YouTubeMusicSearch {
       // Separate bands keep OMV above every label upload and the label above
       // the artist's own channel; the classification and a named artist only
       // break ties inside a band.
-      final score = (omv ? 100 : (label ? 50 : 10)) +
-          (ugc ? 1 : 0) +
-          (named ? 1 : 0);
+      final score =
+          (omv ? 100 : (label ? 50 : 10)) + (ugc ? 1 : 0) + (named ? 1 : 0);
       if (score > bestScore) {
         bestScore = score;
         best = c;
@@ -744,6 +919,112 @@ class YouTubeMusicSearch {
     return out;
   }
 
+  /// Podcast creator/show match key: Unicode letters, digits and combining
+  /// marks only (Devanagari etc. vowel signs are `\p{M}`), folded and
+  /// lowercased. Separate from the music normalization helpers.
+  static String podcastNameKey(String value) => _podcastTokens(value).join(' ');
+
+  /// Whole-token creator match used by show-id lookup and the service
+  /// fallback: exact names match, and a shorter name may match a longer show
+  /// name only on a whole-token prefix ("Lex Fridman" → "Lex Fridman
+  /// Podcast"). "AI" never matches "Daily".
+  static bool podcastCreatorMatches(String candidate, String target) {
+    final have = _podcastTokens(candidate);
+    final want = _podcastTokens(target);
+    if (have.isEmpty || want.isEmpty) return false;
+    if (have.length == want.length) {
+      for (var i = 0; i < have.length; i++) {
+        if (have[i] != want[i]) return false;
+      }
+      return true;
+    }
+    final shorter = have.length < want.length ? have : want;
+    final longer = have.length < want.length ? want : have;
+    for (var i = 0; i < shorter.length; i++) {
+      if (shorter[i] != longer[i]) return false;
+    }
+    return true;
+  }
+
+  static List<String> _podcastTokens(String value) => _fold(value)
+      .toLowerCase()
+      .split(RegExp(r'[^\p{L}\p{N}\p{M}]+', unicode: true))
+      .where((t) => t.isNotEmpty)
+      .toList();
+
+  /// Picks the `MPSP…` show browseId matching [name] from an episode search
+  /// response. Exact Unicode-aware show-name keys win, then whole-token
+  /// prefixes; null when no row links a matching show.
+  static String? podcastShowIdFromSearchJson(
+      Map<String, dynamic> data, String name) {
+    final targetKey = podcastNameKey(name);
+    if (targetKey.isEmpty) return null;
+    String? partial;
+    for (final item in _songItems(data)) {
+      final flex = item['flexColumns'];
+      if (flex is! List || flex.length < 2) continue;
+      final runs = _runs(flex[1]);
+      final id = _podcastShowIdFromRuns(runs);
+      if (id == null) continue;
+      final show = _podcastShowFrom(runs);
+      if (podcastNameKey(show) == targetKey) return id;
+      if (partial == null && podcastCreatorMatches(show, name)) {
+        partial = id;
+      }
+    }
+    return partial;
+  }
+
+  /// Maps a podcast show `browse` response to its episodes. Show rows are
+  /// `musicMultiRowListItemRenderer` with human durations ("2 hr 33 min");
+  /// live, unknown-duration and short clip/highlight rows are dropped.
+  static List<Song> parsePodcastShowJson(
+    Map<String, dynamic> data, {
+    String showName = '',
+  }) {
+    final name = showName.trim().isEmpty ? _showNameOf(data) : showName.trim();
+    final artist = name.isEmpty ? 'Unknown' : name;
+    final out = <Song>[];
+    final seen = <String>{};
+    for (final row in _findAll(data, 'musicMultiRowListItemRenderer')) {
+      if (_hasLiveBadge(row['badges'])) continue;
+      final watch = _map(_map(row, 'onTap'), 'watchEndpoint');
+      final videoId = _string(watch, 'videoId');
+      if (videoId == null || videoId.isEmpty) continue;
+      final type = _watchVideoType(watch);
+      if (type != null && type != 'MUSIC_VIDEO_TYPE_PODCAST_EPISODE') {
+        continue;
+      }
+      final title = _titleText(row);
+      if (title == null || title.isEmpty) continue;
+      final duration = _rowHumanDuration(row);
+      if (!_keepPodcastEpisode(title, duration)) continue;
+      if (!seen.add(videoId)) continue;
+      out.add(Song(
+        id: videoId,
+        title: title,
+        artist: artist,
+        thumbnailUrl: _upgradePodcastThumb(
+            _thumb(row) ?? 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg'),
+        duration: duration,
+        videoId: videoId,
+        channel: artist,
+        isPodcast: true,
+      ));
+    }
+    return out;
+  }
+
+  /// Episode search rows offer only 400×225 `hqdefault` art; the same video
+  /// serves a 720p `hq720` image. Only podcast thumbnails are upgraded so
+  /// music rows stay untouched.
+  static String _upgradePodcastThumb(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host != 'i.ytimg.com') return url;
+    if (!uri.path.endsWith('/hqdefault.jpg')) return url;
+    return url.replaceFirst('/hqdefault.jpg', '/hq720.jpg');
+  }
+
   /// Maps an album `browse` response to its tracks. Falls back to any
   /// responsive rows when the layout has no `musicShelfRenderer`.
   static List<Song> parseAlbumJson(Map<String, dynamic> data) {
@@ -920,8 +1201,9 @@ class YouTubeMusicSearch {
         _overlayId(item);
     if (videoId == null || videoId.isEmpty) return null;
 
+    final isPodcast = _videoType(item) == 'MUSIC_VIDEO_TYPE_PODCAST_EPISODE';
     final runs = _runs(flex.length > 1 ? flex[1] : null);
-    final artist = _artistFrom(runs);
+    final artist = isPodcast ? _podcastShowFrom(runs) : _artistFrom(runs);
     final duration = _durationFrom(runs);
     return Song(
       id: videoId,
@@ -934,6 +1216,7 @@ class YouTubeMusicSearch {
       duration: duration > Duration.zero ? duration : _fixedLength(item),
       videoId: videoId,
       channel: artist,
+      isPodcast: isPodcast,
     );
   }
 
@@ -968,10 +1251,13 @@ class YouTubeMusicSearch {
       if (first is Map) raw = first['text'] as String?;
     }
     if (raw == null) return Duration.zero;
-    final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(raw.trim());
+    final m =
+        RegExp(r'^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})').firstMatch(raw.trim());
     if (m == null) return Duration.zero;
     return Duration(
-        minutes: int.parse(m.group(1)!), seconds: int.parse(m.group(2)!));
+        hours: int.parse(m.group(1) ?? '0'),
+        minutes: int.parse(m.group(2)!),
+        seconds: int.parse(m.group(3)!));
   }
 
   /// Artist runs = subtitle runs up to the first "•" separator. Read during
@@ -1058,6 +1344,97 @@ class YouTubeMusicSearch {
       b.write(t);
     }
     return b.toString().trim();
+  }
+
+  /// Show name of a podcast row: the subtitle run linking the show (`MPSP…`),
+  /// else the text after the last "•" (episode rows are "Date • Show"; live
+  /// rows carry only the show name).
+  static String _podcastShowFrom(List<Map> runs) {
+    for (final run in runs) {
+      final endpoint = run['navigationEndpoint'];
+      if (endpoint is! Map) continue;
+      final id = _string(endpoint['browseEndpoint'], 'browseId');
+      final t = run['text'];
+      if (id != null &&
+          id.startsWith('MPSP') &&
+          t is String &&
+          t.trim().isNotEmpty) {
+        return t.trim();
+      }
+    }
+    var start = 0;
+    for (var i = 0; i < runs.length; i++) {
+      final t = runs[i]['text'];
+      if (t is String && t.trim() == '•') start = i + 1;
+    }
+    final b = StringBuffer();
+    for (var i = start; i < runs.length; i++) {
+      final t = runs[i]['text'];
+      if (t is String) b.write(t);
+    }
+    return b.toString().trim();
+  }
+
+  static String? _podcastShowIdFromRuns(List<Map> runs) {
+    for (final run in runs) {
+      final endpoint = run['navigationEndpoint'];
+      if (endpoint is! Map) continue;
+      final id = _string(endpoint['browseEndpoint'], 'browseId');
+      if (id != null && id.startsWith('MPSP')) return id;
+    }
+    return null;
+  }
+
+  static String? _watchVideoType(Map? watch) {
+    final configs = _map(watch, 'watchEndpointMusicSupportedConfigs');
+    return _string(_map(configs, 'watchEndpointMusicConfig'), 'musicVideoType');
+  }
+
+  static bool _hasLiveBadge(dynamic badges) {
+    if (badges is! List) return false;
+    for (final badge in badges) {
+      if (badge is Map &&
+          (badge.containsKey('liveBadge') ||
+              badge.containsKey('liveBadgeRenderer'))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static String _showNameOf(Map data) {
+    final header = _findFirst(data, 'musicResponsiveHeaderRenderer');
+    return _titleText(header) ?? '';
+  }
+
+  static Duration _rowHumanDuration(Map row) {
+    final renderer =
+        _map(_map(row, 'playbackProgress'), 'musicPlaybackProgressRenderer');
+    if (renderer == null) return Duration.zero;
+    final node = renderer['durationText'];
+    if (node is Map) {
+      final simple = node['simpleText'];
+      if (simple is String) return _humanDuration(simple);
+      for (final run in _textRuns(node)) {
+        final t = run['text'];
+        if (t is! String) continue;
+        final d = _humanDuration(t);
+        if (d > Duration.zero) return d;
+      }
+    }
+    return Duration.zero;
+  }
+
+  /// "2 hr 33 min", "10 min 4 sec", "20 min" → Duration.
+  static Duration _humanDuration(String raw) {
+    final h = RegExp(r'(\d+)\s*(?:hr|hour)').firstMatch(raw);
+    final m = RegExp(r'(\d+)\s*(?:min|minute)').firstMatch(raw);
+    final s = RegExp(r'(\d+)\s*(?:sec|second)').firstMatch(raw);
+    return Duration(
+      hours: h == null ? 0 : int.parse(h.group(1)!),
+      minutes: m == null ? 0 : int.parse(m.group(1)!),
+      seconds: s == null ? 0 : int.parse(s.group(1)!),
+    );
   }
 
   static Duration _durationFrom(List<Map> runs) {

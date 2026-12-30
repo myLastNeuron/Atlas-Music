@@ -34,6 +34,10 @@ class SongCollectionScreen extends StatefulWidget {
   /// otherwise re-hit the network on every like or download anywhere.
   final bool reloadOnStorage;
 
+  /// Queue tag forwarded to playback; podcast creator lists pass 'podcast'
+  /// so the episode queue skips the music filter.
+  final String? queueOrigin;
+
   const SongCollectionScreen({
     super.key,
     required this.title,
@@ -45,6 +49,7 @@ class SongCollectionScreen extends StatefulWidget {
     required this.trailing,
     this.onRemoveFromDownloads,
     this.reloadOnStorage = true,
+    this.queueOrigin,
   });
 
   @override
@@ -101,6 +106,7 @@ class _SongCollectionScreenState extends State<SongCollectionScreen> {
   Widget build(BuildContext context) {
     final hasSong =
         context.select<AudioPlayerService, bool>((s) => s.currentSong != null);
+    final isPodcast = widget.queueOrigin == 'podcast';
     return LiquidBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -164,8 +170,8 @@ class _SongCollectionScreenState extends State<SongCollectionScreen> {
                             ListView.builder(
                               key: ValueKey(widget.listKey),
                               padding: EdgeInsets.only(
-                                  left: 8,
-                                  right: 8,
+                                  left: isPodcast ? 16 : 8,
+                                  right: isPodcast ? 12 : 8,
                                   top: 8,
                                   bottom: hasSong ? 190 : 120),
                               physics: widget.reloadOnStorage
@@ -175,11 +181,25 @@ class _SongCollectionScreenState extends State<SongCollectionScreen> {
                               itemCount: _songs.length,
                               itemBuilder: (_, i) {
                                 final s = _songs[i];
+                                if (isPodcast) {
+                                  return _PodcastEpisodeRow(
+                                    song: s,
+                                    queue: _songs,
+                                    index: i,
+                                    queueOrigin: widget.queueOrigin,
+                                    onRemoveFromDownloads: widget
+                                        .onRemoveFromDownloads
+                                        ?.call(s, i, _songs),
+                                    trailing:
+                                        widget.trailing(s, i, _songs),
+                                  );
+                                }
                                 return MotionPress(
                                   child: SongLongPress(
                                     song: s,
                                     queue: _songs,
                                     index: i,
+                                    queueOrigin: widget.queueOrigin,
                                     onRemoveFromDownloads: widget
                                         .onRemoveFromDownloads
                                         ?.call(s, i, _songs),
@@ -205,7 +225,10 @@ class _SongCollectionScreenState extends State<SongCollectionScreen> {
                                       trailing: songTrailing(
                                           s, [widget.trailing(s, i, _songs)]),
                                       onTap: () => playSongs(context,
-                                          song: s, queue: _songs, index: i),
+                                          song: s,
+                                          queue: _songs,
+                                          index: i,
+                                          queueOrigin: widget.queueOrigin),
                                     ),
                                   ),
                                 );
@@ -217,6 +240,135 @@ class _SongCollectionScreenState extends State<SongCollectionScreen> {
                 const Positioned(
                     left: 16, right: 16, bottom: 8, child: MiniPlayer()),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Podcast creator rows: large 16:9 artwork contained (never cropped), full
+/// title, show name and length legible, whole row plays.
+class _PodcastEpisodeRow extends StatelessWidget {
+  final Song song;
+  final List<Song> queue;
+  final int index;
+  final String? queueOrigin;
+  final Future<void> Function()? onRemoveFromDownloads;
+  final Widget trailing;
+
+  const _PodcastEpisodeRow({
+    required this.song,
+    required this.queue,
+    required this.index,
+    required this.queueOrigin,
+    required this.trailing,
+    this.onRemoveFromDownloads,
+  });
+
+  String get _show {
+    final artist = song.artist.trim();
+    if (artist.isNotEmpty && artist.toLowerCase() != 'unknown') return artist;
+    final channel = song.channel.trim();
+    return channel.isEmpty ? 'Unknown show' : channel;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const artWidth = 132.0;
+    const artHeight = artWidth * 9 / 16;
+    return MotionPress(
+      child: SongLongPress(
+        song: song,
+        queue: queue,
+        index: index,
+        queueOrigin: queueOrigin,
+        onRemoveFromDownloads: onRemoveFromDownloads,
+        child: Semantics(
+          button: true,
+          label: 'Play ${song.title}',
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => playSongs(context,
+                song: song, queue: queue, index: index, queueOrigin: queueOrigin),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Stack(
+                    children: [
+                      Artwork(song.thumbnailUrl,
+                          width: artWidth,
+                          height: artHeight,
+                          radius: 12,
+                          fit: BoxFit.contain),
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: IgnorePointer(
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: AppColors.action,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                      alpha: AppColors.isLight ? 0.18 : 0.35),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Icon(Icons.play_arrow_rounded,
+                                size: 17, color: AppColors.charcoal),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(song.title,
+                            style: TextStyle(
+                                color: AppColors.ink,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.28)),
+                        const SizedBox(height: 5),
+                        Text(_show,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: AppColors.inkSoft,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                                height: 1.2)),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(Icons.schedule,
+                                size: 13, color: AppColors.mute),
+                            const SizedBox(width: 4),
+                            Text(formatClock(song.duration),
+                                style: TextStyle(
+                                    color: AppColors.mute,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  trailing,
+                ],
+              ),
+            ),
           ),
         ),
       ),

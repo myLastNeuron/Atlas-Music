@@ -70,7 +70,8 @@ class QuickPicksEngine {
   }) {
     try {
       final now = DateTime.now().millisecondsSinceEpoch;
-      final session = recent.take(5).toList();
+      // Podcast episodes never seed or enter music picks.
+      final session = recent.where((s) => !s.isPodcast).take(5).toList();
       final seed = session.isNotEmpty ? session.first : null;
       final recentIds = session.map((s) => s.id).toSet();
       final sessionArtists = <String>{
@@ -92,6 +93,7 @@ class QuickPicksEngine {
           continue; // explicitly dismissed
         }
         // GLOBAL rules hold inside the engine too, never just upstream.
+        if (c.isPodcast) continue;
         if (!SongFilter.inDurationWindow(c)) continue;
         if (c.duration.inSeconds <= 0) continue; // need verified length
         if (SongFilter.isMusicVideo(c)) continue;

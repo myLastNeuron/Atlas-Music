@@ -107,11 +107,14 @@ void applySystemUiOverlay() => SystemChrome.setSystemUIOverlayStyle(
       ),
     );
 
-/// `m:ss` clock shared by list rows (no leading zero on minutes).
+/// `m:ss` clock shared by list rows, `H:MM:SS` once it reaches an hour.
 String formatClock(Duration d) {
-  final m = d.inMinutes;
-  final s = d.inSeconds % 60;
-  return '$m:${s.toString().padLeft(2, '0')}';
+  final h = d.inHours;
+  final m = d.inMinutes % 60;
+  final s = (d.inSeconds % 60).toString().padLeft(2, '0');
+  return h > 0
+      ? '$h:${m.toString().padLeft(2, '0')}:$s'
+      : '$m:$s';
 }
 
 /// Press-highlight shape of a list row. Without a shape an `InkWell` paints

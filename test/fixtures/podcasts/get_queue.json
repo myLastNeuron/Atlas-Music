@@ -1,0 +1,493 @@
+{
+  "queueDatas": [
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "Ghu6Od2nCuA",
+          "title": {
+            "runs": [
+              {
+                "text": "Anthropic, Claude, Claude Code, AI Agents & the Future of Programming | Lex Fridman Podcast #507"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Lex Fridman Podcast",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Lex Fridman Podcast"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "2:33:49"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "Ghu6Od2nCuA",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/Ghu6Od2nCuA/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "69lmLakvDdE",
+          "title": {
+            "runs": [
+              {
+                "text": "Threat of Superintelligent AI and the Future of Human Civilization | Lex Fridman Podcast #506"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Lex Fridman Podcast",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPLrAXtmErZgOdP_8GztsuKi9nrraNbKKp4",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Lex Fridman Podcast"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "3:40:02"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "69lmLakvDdE",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/69lmLakvDdE/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "nK9a7oPfEaA",
+          "title": {
+            "runs": [
+              {
+                "text": "Sheikh Hasina के Bangladesh वापस ना लौट पाने का मतलब क्या? | 28th Dec, 2026 | Dinbhar (BBC Hindi)"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Din Bhar : BBC Hindi Bulletin",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPLYxuvEJLss6A0bxcJJ5wKJASYN_veB0Wp",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Din Bhar : BBC Hindi Bulletin"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "20:08"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "nK9a7oPfEaA",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/nK9a7oPfEaA/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "--MGkeVVR7s",
+          "title": {
+            "runs": [
+              {
+                "text": "हिंदी Medium Students के लिए SSB Interview आसान या मुश्किल? Maj Gen Shammi Sir Explain #ndassb"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Centurion's Podcast",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPL6BssuQF4S7yZ2K_6AOCaqMFcBYzZK0FI",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Centurion's Podcast"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "11:35"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "--MGkeVVR7s",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/--MGkeVVR7s/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "3m0SrJwfio8",
+          "title": {
+            "runs": [
+              {
+                "text": "Debate With Arnab LIVE: Sheikh Hasina Promises ‘Bangladesh Will Rise’, Spooked Rahman Blocks Entry"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Arnab LIVE | Special Debate With Arnab Goswami",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPL9iCfxJ0ri33OQ4f4pdj48LJkIPtjj1TG",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Arnab LIVE | Special Debate With Arnab Goswami"
+              }
+            ]
+          },
+          "badges": [
+            {
+              "liveBadge": {
+                "label": {
+                  "runs": [
+                    {
+                      "text": "Live"
+                    }
+                  ]
+                },
+                "accessibility": {
+                  "accessibilityData": {
+                    "label": "Live"
+                  }
+                },
+                "watchPageVisibility": "BADGE_WATCH_PAGE_VISIBILITY_HIDE"
+              }
+            }
+          ],
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "3m0SrJwfio8",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/3m0SrJwfio8/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "h3amNfnSC-I",
+          "title": {
+            "runs": [
+              {
+                "text": "Timothy Olyphant Live From The SiriusXM Garage (Full Episode) | Conan O'Brien Needs A Friend"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Conan O'Brien Needs A Friend",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPSPPLVL8S3lUHf0Te3TvS37LaF6dk4rhkc2gg",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Conan O'Brien Needs A Friend"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "1:03:05"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "h3amNfnSC-I",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://i.ytimg.com/vi/h3amNfnSC-I/hq720.jpg",
+                "width": 853,
+                "height": 479
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "content": {
+        "playlistPanelVideoRenderer": {
+          "videoId": "hpSrLjc5SMs",
+          "title": {
+            "runs": [
+              {
+                "text": "Wonderwall"
+              }
+            ]
+          },
+          "longBylineText": {
+            "runs": [
+              {
+                "text": "Oasis",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "UCmMUZbaYdNH0bEd1PAlAqsA",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "text": " • "
+              },
+              {
+                "text": "(What's The Story) Morning Glory?",
+                "navigationEndpoint": {
+                  "browseEndpoint": {
+                    "browseId": "MPREb_PITqkpE6ExP",
+                    "browseEndpointContextSupportedConfigs": {
+                      "browseEndpointContextMusicConfig": {
+                        "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "text": " • "
+              },
+              {
+                "text": "1995"
+              }
+            ]
+          },
+          "shortBylineText": {
+            "runs": [
+              {
+                "text": "Oasis"
+              }
+            ]
+          },
+          "lengthText": {
+            "runs": [
+              {
+                "text": "4:19"
+              }
+            ]
+          },
+          "navigationEndpoint": {
+            "watchEndpoint": {
+              "videoId": "hpSrLjc5SMs",
+              "watchEndpointMusicSupportedConfigs": {
+                "watchEndpointMusicConfig": {
+                  "hasPersistentPlaylistPanel": true,
+                  "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                }
+              }
+            }
+          },
+          "thumbnail": {
+            "thumbnails": [
+              {
+                "url": "https://yt3.googleusercontent.com/SP0cN9Mypy_WeKEajm03ERYOU_53KkHZpu4EQpSJUzcQ1H_3HhS1FmjR34KTstf-0DX83JLCCj9ouc-k1g=w544-h544-l90-rj",
+                "width": 544,
+                "height": 544
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

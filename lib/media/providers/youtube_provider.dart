@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -521,6 +521,136 @@ class YouTubeProvider extends MediaResolver {
       _videoCache.remove(_videoCache.keys.first);
     }
     return source;
+  }
+
+  /// Fetches the HLS master playlist at [masterUrl] and returns its playable
+  /// HTTPS media playlist URL: the default EXT-X-MEDIA audio rendition,
+  /// else the first audio rendition, else the highest-bandwidth audio-only
+  /// variant. Null when none is found or the URL is not HTTPS.
+  Future<String?> podcastHlsUrl(String masterUrl) async {
+    final master = Uri.tryParse(masterUrl);
+    if (master == null || master.scheme != 'https') {
+      debugPrint('YouTubeProvider podcast master=invalid');
+      return null;
+    }
+    if (stale?.call() ?? false) return null;
+    try {
+      final resp = await _http.get(
+        master,
+        headers: {...videoHeaders, 'Accept': '*/*'},
+      ).timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        debugPrint('YouTubeProvider podcast master=status${resp.statusCode}');
+        return null;
+      }
+      final picked = pickPodcastHlsUrl(masterUrl, resp.body);
+      if (picked == null) {
+        debugPrint('YouTubeProvider podcast master=none');
+      }
+      return picked;
+    } catch (e) {
+      debugPrint('YouTubeProvider podcast master=error:${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// Pure master-playlist picker. Prefers a DEFAULT=YES audio rendition,
+  /// else the first EXT-X-MEDIA audio URI, else the best audio-only
+  /// EXT-X-STREAM-INF variant. Resolves relative URIs and rejects cleartext.
+  @visibleForTesting
+  static String? pickPodcastHlsUrl(String masterUrl, String body) {
+    final base = Uri.tryParse(masterUrl);
+    if (base == null || base.scheme != 'https') return null;
+    String? defaultAudio;
+    String? firstAudio;
+    String? audioVariant;
+    var bestBandwidth = -1;
+    bool? pendingAudioOnly;
+    var pendingBandwidth = 0;
+    for (final raw in const LineSplitter().convert(body)) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#EXT-X-STREAM-INF:')) {
+        final a = _hlsAttrs(line);
+        final codecs = (a['CODECS'] ?? '').toLowerCase();
+        final hasVideoCodec = RegExp(
+          r'(^|,)\s*(avc1|avc3|hvc1|hev1|vp09?|av01)',
+        ).hasMatch(codecs);
+        pendingAudioOnly = !hasVideoCodec &&
+            a['RESOLUTION'] == null &&
+            a['AUDIO'] == null;
+        pendingBandwidth = int.tryParse(a['BANDWIDTH'] ?? '') ?? 0;
+        continue;
+      }
+      if (line.startsWith('#')) {
+        pendingAudioOnly = null;
+        if (!line.startsWith('#EXT-X-MEDIA:')) continue;
+        final a = _hlsAttrs(line);
+        if ((a['TYPE'] ?? '').toUpperCase() != 'AUDIO') continue;
+        final uri = a['URI'];
+        if (uri == null || uri.isEmpty) continue;
+        if ((a['DEFAULT'] ?? '').toUpperCase() == 'YES') {
+          defaultAudio ??= uri;
+        } else {
+          firstAudio ??= uri;
+        }
+        continue;
+      }
+      if (pendingAudioOnly == true &&
+          (audioVariant == null || pendingBandwidth > bestBandwidth)) {
+        audioVariant = line;
+        bestBandwidth = pendingBandwidth;
+      }
+      pendingAudioOnly = null;
+    }
+    final pick = defaultAudio ?? firstAudio ?? audioVariant;
+    if (pick == null) return null;
+    final resolved = base.resolve(pick);
+    if (resolved.scheme != 'https') return null;
+    return resolved.toString();
+  }
+
+  static Map<String, String> _hlsAttrs(String line) {
+    final out = <String, String>{};
+    final colon = line.indexOf(':');
+    if (colon < 0) return out;
+    final s = line.substring(colon + 1);
+    var i = 0;
+    while (i < s.length) {
+      while (i < s.length && (s[i] == ',' || s[i] == ' ')) {
+        i++;
+      }
+      final keyStart = i;
+      while (i < s.length && s[i] != '=' && s[i] != ',') {
+        i++;
+      }
+      if (i >= s.length || s[i] != '=') {
+        while (i < s.length && s[i] != ',') {
+          i++;
+        }
+        continue;
+      }
+      final key = s.substring(keyStart, i).trim().toUpperCase();
+      i++;
+      String value;
+      if (i < s.length && s[i] == '"') {
+        i++;
+        final valueStart = i;
+        while (i < s.length && s[i] != '"') {
+          i++;
+        }
+        value = s.substring(valueStart, i);
+        if (i < s.length) i++;
+      } else {
+        final valueStart = i;
+        while (i < s.length && s[i] != ',') {
+          i++;
+        }
+        value = s.substring(valueStart, i).trim();
+      }
+      if (key.isNotEmpty) out[key] = value;
+    }
+    return out;
   }
 
   /// Two attempts under the caller's deadline. Null only for a proven answer

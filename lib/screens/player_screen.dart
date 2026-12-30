@@ -15,6 +15,7 @@ import '../services/video_handoff.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_transitions.dart';
 import '../widgets/artwork.dart';
+import '../widgets/friendly_error.dart';
 import '../widgets/liquid_background.dart';
 import '../widgets/lyrics_sheet.dart';
 import '../widgets/play_next_badge.dart';
@@ -362,12 +363,11 @@ class _PlayerScreenState extends State<PlayerScreen>
   Future<void> _skip(Future<bool> Function() action) async {
     final ok = await action();
     if (!ok && mounted) {
-      final reason = context.read<AudioPlayerService>().lastFailure;
+      final audio = context.read<AudioPlayerService>();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(reason == null
-              ? 'Could not play that song'
-              : 'Could not play: $reason'),
+          content: Text(playbackErrorMessage(audio.lastFailure,
+              podcast: audio.currentSong?.isPodcast ?? false)),
           duration: const Duration(seconds: 4),
         ),
       );
@@ -526,7 +526,9 @@ class _PlayerScreenState extends State<PlayerScreen>
                           ? 'Paused: offline and not downloaded'
                           : hasSong && degraded
                               ? 'Stopped: some tracks need internet'
-                              : 'Stopped: $lastFailure',
+                              : 'Stopped: ${playbackErrorMessage(
+                                  lastFailure,
+                                  podcast: song?.isPodcast ?? false)}',
                       style: TextStyle(color: AppColors.mute, fontSize: 12),
                       textAlign: TextAlign.center,
                     ),
@@ -544,6 +546,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                     child: _ModeToggle(
                       video: showVideo,
                       videoAvailable: videoAvailable,
+                      podcast: song.isPodcast,
                       onChanged: _setVideoMode,
                     ),
                   ),
@@ -649,7 +652,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                   RepaintBoundary(
                     child: Material(
                       type: MaterialType.transparency,
-                      child: _actionRow(song, audioService),
+                      child: _actionRow(song, audioService, showVideo),
                     ),
                   ),
                 ] else ...[
@@ -775,7 +778,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           filePath: artPath,
                           size: size,
                           radius: 22,
-                          fit: BoxFit.cover,
+                          fit: song.isPodcast ? BoxFit.contain : BoxFit.cover,
                           // One bitmap for the whole player: the same size the
                           // cover flight and the mini bar decode. The cover's box
                           // is whatever the fixed rows leave over, so keying the
@@ -811,10 +814,10 @@ class _PlayerScreenState extends State<PlayerScreen>
       children: [
         Text(
           song.title,
-          maxLines: 2,
+          maxLines: song.isPodcast ? 3 : 2,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 25,
+            fontSize: song.isPodcast ? 20 : 25,
             height: 1.15,
             fontWeight: FontWeight.w700,
             letterSpacing: -0.4,
@@ -1136,40 +1139,131 @@ class _PlayerScreenState extends State<PlayerScreen>
 
   /// Replaces the two outlined pills. Borders at the bottom of a player are
   /// what made it read as a settings screen.
-  Widget _actionRow(Song song, AudioPlayerService audioService) {
+  Widget _actionRow(
+      Song song, AudioPlayerService audioService, bool showVideo) {
+    if (!song.isPodcast) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _action(
+            Icon(Icons.lyrics_outlined, size: 22, color: AppColors.inkSoft),
+            'Lyrics',
+            key: const ValueKey('player_lyrics'),
+            onTap: () {
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.transparent,
+                builder: (_) => LyricsSheet(song: song, audio: audioService),
+              );
+            },
+          ),
+          _nextUpAction(audioService),
+          _action(
+            Icon(Icons.download_outlined, size: 22, color: AppColors.inkSoft),
+            'Download',
+            onTap: () => downloadSongFlow(context, song),
+          ),
+        ],
+      );
+    }
+    return ValueListenableBuilder<VideoPlayerController?>(
+      valueListenable: _videoController,
+      builder: (context, video, _) {
+        if (showVideo && video != null) {
+          return ValueListenableBuilder<VideoPlayerValue>(
+            valueListenable: video,
+            builder: (context, value, _) => _podcastActions(
+              audioService,
+              showVideo,
+              durationKnown: value.duration > Duration.zero,
+            ),
+          );
+        }
+        return Builder(
+          builder: (context) {
+            final known = context.select<AudioPlayerService, bool>(
+                (s) => s.duration > Duration.zero);
+            return _podcastActions(audioService, showVideo,
+                durationKnown: known);
+          },
+        );
+      },
+    );
+  }
+
+  Widget _nextUpAction(AudioPlayerService audioService) => _action(
+        Icon(Icons.queue_music, size: 22, color: AppColors.inkSoft),
+        'Next up',
+        onTap: () => showWhatsNextSheet(context, audioService),
+      );
+
+  Widget _podcastActions(AudioPlayerService audioService, bool showVideo,
+      {required bool durationKnown}) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
         _action(
-          Icons.lyrics_outlined,
-          'Lyrics',
-          key: const ValueKey('player_lyrics'),
-          onTap: () {
-            showModalBottomSheet(
-              context: context,
-              isScrollControlled: true,
-              backgroundColor: Colors.transparent,
-              builder: (_) => LyricsSheet(song: song, audio: audioService),
-            );
-          },
+          _seekIcon(15, reverse: true),
+          '15s back',
+          key: const ValueKey('player_seek_back'),
+          onTap: durationKnown
+              ? () => _seekBy(
+                  audioService, const Duration(seconds: -15), showVideo)
+              : null,
         ),
+        _nextUpAction(audioService),
         _action(
-          Icons.queue_music,
-          'Next up',
-          onTap: () => showWhatsNextSheet(context, audioService),
-        ),
-        _action(
-          Icons.download_outlined,
-          'Download',
-          onTap: () => downloadSongFlow(context, song),
+          _seekIcon(30, reverse: false),
+          '30s ahead',
+          key: const ValueKey('player_seek_ahead'),
+          onTap: durationKnown
+              ? () => _seekBy(
+                  audioService, const Duration(seconds: 30), showVideo)
+              : null,
         ),
       ],
     );
   }
 
-  Widget _action(IconData icon, String label,
-      {Key? key, required VoidCallback onTap}) {
-    return InkWell(
+  /// The slider's seek path: the live video when video mode owns it, otherwise
+  /// the audio, both in whole seconds and clamped to the known duration.
+  void _seekBy(
+      AudioPlayerService audioService, Duration delta, bool showVideo) {
+    final video = showVideo ? _videoController.value : null;
+    if (video != null) {
+      final value = video.value;
+      final durSec = value.duration.inSeconds;
+      if (durSec <= 0) return;
+      final at = (value.position.inSeconds + delta.inSeconds).clamp(0, durSec);
+      video.seekTo(Duration(seconds: at)).catchError((_) {});
+      return;
+    }
+    final durSec = audioService.duration.inSeconds;
+    if (durSec <= 0) return;
+    final at =
+        (audioService.position.inSeconds + delta.inSeconds).clamp(0, durSec);
+    audioService.seek(Duration(seconds: at));
+  }
+
+  Widget _seekIcon(int seconds, {required bool reverse}) {
+    final glyph = Icon(Icons.replay, size: 22, color: AppColors.inkSoft);
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        reverse ? glyph : Transform.flip(flipX: true, child: glyph),
+        Text('$seconds',
+            style: TextStyle(
+                fontSize: 8,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+      ],
+    );
+  }
+
+  Widget _action(Widget icon, String label,
+      {Key? key, VoidCallback? onTap}) {
+    final content = InkWell(
       key: key,
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
@@ -1178,7 +1272,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 22, color: AppColors.inkSoft),
+            icon,
             const SizedBox(height: 4),
             Text(label,
                 style: TextStyle(
@@ -1187,6 +1281,7 @@ class _PlayerScreenState extends State<PlayerScreen>
         ),
       ),
     );
+    return onTap == null ? Opacity(opacity: 0.4, child: content) : content;
   }
 }
 
@@ -1341,6 +1436,7 @@ class _ModeToggle extends StatelessWidget {
   const _ModeToggle({
     required this.video,
     required this.videoAvailable,
+    required this.podcast,
     required this.onChanged,
   });
 
@@ -1349,6 +1445,7 @@ class _ModeToggle extends StatelessWidget {
   /// False when the app proved the song has no video: that half is dimmed and
   /// cannot be selected.
   final bool videoAvailable;
+  final bool podcast;
   final ValueChanged<bool> onChanged;
 
   @override
@@ -1399,7 +1496,8 @@ class _ModeToggle extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          half('Song', !video, false, const ValueKey('player_mode_song')),
+          half(podcast ? 'Audio' : 'Song', !video, false,
+              const ValueKey('player_mode_song')),
           half('Video', video, true, const ValueKey('player_mode_video'),
               enabled: videoAvailable),
         ],
@@ -1436,6 +1534,7 @@ class _PlayerSliderState extends State<_PlayerSlider> {
   DateTime? _lastSeekTick;
 
   String _fmt(Duration d) {
+    if (d.inHours >= 1) return formatClock(d);
     final m = d.inMinutes;
     final s = d.inSeconds % 60;
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';

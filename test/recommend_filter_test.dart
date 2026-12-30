@@ -11,6 +11,15 @@ Song _s(String title, String artist, int sec, [String channel = '']) => Song(
       channel: channel,
     );
 
+Song _pod(String title, String artist, int sec) => Song(
+      id: '$title$artist-pod',
+      title: title,
+      artist: artist,
+      thumbnailUrl: '',
+      duration: Duration(seconds: sec),
+      isPodcast: true,
+    );
+
 void main() {
   test('drops clips, unknown lengths, and long videos (>7 min)', () {
     final out = filterRecommendedSongs([
@@ -87,5 +96,14 @@ void main() {
       'Arijit Singh - Topic',
       '',
     ]);
+  });
+
+  test('drops tagged podcast episodes even at song length', () {
+    final out = filterRecommendedSongs([
+      _pod('Morning Chat', 'Host', 200),
+      _pod('Long Episode', 'Host', 90 * 60),
+      _s('Morning Song', 'Host', 200),
+    ]);
+    expect(out.map((s) => s.title), ['Morning Song']);
   });
 }
